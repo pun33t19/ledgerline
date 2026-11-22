@@ -5,6 +5,7 @@ import { Problem } from "./Problem";
 
 const CELL: Record<CoverageRow["cells"][string], { text: string; className: string }> = {
   required: { text: "Stops it", className: "font-medium text-guard" },
+  backed_up: { text: "Stops it, backed up", className: "text-guard" },
   not_needed: { text: "Not needed", className: "text-ink-muted" },
   not_stopped: { text: "Not stopped yet", className: "text-loss" },
 };
@@ -19,7 +20,8 @@ export function CoveragePage() {
         <h1 className="display text-[2.8rem] md:text-[4rem]">Which control stops which attack</h1>
         <p className="mt-4 max-w-[40rem] text-lg text-ink-muted">
           Measured, not claimed: every attack is replayed once with all controls on, then once with each
-          control switched off. "Stops it" means the attack succeeds without that control.
+          control switched off. "Stops it" means the attack succeeds without that control. "Stops it, backed
+          up" means it stopped the attack, but another control would have caught it too.
         </p>
       </section>
 

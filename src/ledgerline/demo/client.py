@@ -7,6 +7,9 @@ pull happen (``--no-relist`` turns this off, like a host that never re-lists).
 
     demo-client [options] -- <server command> [args...]   # stdio
     demo-client [options] --http http://localhost:8081/mcp
+
+``--then TOOL ARGS`` makes further calls in the same session, e.g. reading a
+support ticket and then running the query it asks for.
 """
 
 from __future__ import annotations
@@ -44,6 +47,8 @@ class Options:
     legacy: bool = False
     no_relist: bool = False
     command: list[str] = field(default_factory=list)
+    # Further calls after --call, each made once in the same session: (tool, JSON arguments).
+    then: list[tuple[str, str]] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -115,10 +120,18 @@ def result_text(result: CallToolResult) -> str:
     return text.replace("\n", " | ") + ("  (isError)" if result.is_error else "")
 
 
+def object_args(text: str, flag: str) -> dict[str, Any]:
+    value: Any = json.loads(text)
+    if not isinstance(value, dict):
+        raise ValueError(f"{flag} must be a JSON object")
+    return value
+
+
 async def run(opts: Options, out: TextIO) -> None:
-    call_args: Any = json.loads(opts.args)
-    if not isinstance(call_args, dict):
-        raise ValueError("--args must be a JSON object")
+    call_args = object_args(opts.args, "--args")
+    then = [(tool, object_args(args, "--then ARGS")) for tool, args in opts.then]
+    if then and opts.call is None:
+        raise ValueError("--then needs a --call to follow")
     transport = make_transport(opts)
 
     with ExitStack() as files:
@@ -159,6 +172,11 @@ async def run(opts: Options, out: TextIO) -> None:
                 report_changes(out, i, pinned, current)
                 pinned = current
 
+            # Same session, so whatever the earlier results did (e.g. taint it) still applies.
+            for tool, args in then:
+                result = await client.call_tool(tool, args)
+                print(f"\nThen {tool} → {result_text(result)}", file=out)
+
 
 def parse_args(argv: list[str]) -> Options:
     # Everything after "--" is the server command, passed through untouched.
@@ -178,6 +196,14 @@ def parse_args(argv: list[str]) -> Options:
     parser.add_argument("--call", metavar="TOOL", help="tool to call (omit to only list tools)")
     parser.add_argument("--args", default="{}", help="tool arguments as a JSON object")
     parser.add_argument("--repeat", type=int, default=1, help="number of times to call the tool")
+    parser.add_argument(
+        "--then",
+        nargs=2,
+        action="append",
+        default=[],
+        metavar=("TOOL", "ARGS"),
+        help="after --call, call TOOL once with ARGS (a JSON object) in the same session; repeatable",
+    )
     parser.add_argument("--legacy", action="store_true", help="use the pre-2026 initialize handshake")
     parser.add_argument(
         "--no-relist",
@@ -194,6 +220,7 @@ def parse_args(argv: list[str]) -> Options:
         legacy=ns.legacy,
         no_relist=ns.no_relist,
         command=command,
+        then=[(tool, args) for tool, args in ns.then],
     )
 
 

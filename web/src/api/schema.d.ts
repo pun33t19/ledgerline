@@ -55,6 +55,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Policy */
+        get: operations["policy_api_policy_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/policy/evaluate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Policy Evaluate */
+        post: operations["policy_evaluate_api_policy_evaluate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/runs": {
         parameters: {
             query?: never;
@@ -188,6 +222,11 @@ export interface components {
              */
             pinning: boolean;
             /**
+             * Policy
+             * @default true
+             */
+            policy: boolean;
+            /**
              * Strict Parsing
              * @default true
              */
@@ -211,7 +250,7 @@ export interface components {
             category: string;
             /** Cells */
             cells: {
-                [key: string]: "required" | "not_needed" | "not_stopped";
+                [key: string]: "required" | "backed_up" | "not_needed" | "not_stopped";
             };
             /** Owasp Asi */
             owasp_asi: string[];
@@ -275,9 +314,12 @@ export interface components {
             control: string | null;
             /**
              * Effect
+             * @description What was enforced.
              * @enum {string}
              */
             effect: "allow" | "deny";
+            /** @description Set from 0.2 when a rulebook is configured and the call reached it. */
+            policy?: components["schemas"]["PolicyRecord"] | null;
             /** Reason */
             reason: string | null;
         };
@@ -322,9 +364,9 @@ export interface components {
             run_id: string;
             /**
              * Schema Version
-             * @constant
+             * @enum {string}
              */
-            schema_version: "0.1";
+            schema_version: "0.1" | "0.2";
             /**
              * Seq
              * @description Position in the run's chain, from 1, with no gaps.
@@ -335,11 +377,8 @@ export interface components {
              * @description Which server: its command line or URL.
              */
             server: string;
-            /**
-             * Session Taint
-             * @description Reserved for Phase 5.
-             */
-            session_taint: string | null;
+            /** @description Set once the session has read output from an untrusted tool (ADR-011); null before. */
+            session_taint: components["schemas"]["TaintRecord"] | null;
             /** Tenant */
             tenant: string;
             /** Tool */
@@ -359,6 +398,58 @@ export interface components {
              * @description When it was written, RFC 3339 UTC with milliseconds.
              */
             ts: string;
+        };
+        /** EvaluateRequest */
+        EvaluateRequest: {
+            /** Arguments */
+            arguments?: {
+                [key: string]: unknown;
+            };
+            /** Damaging */
+            damaging?: boolean | null;
+            /**
+             * Session Taint
+             * @default false
+             */
+            session_taint: boolean;
+            /** Tool */
+            tool: string;
+            /**
+             * User
+             * @default lab-visitor
+             */
+            user: string;
+        };
+        /** EvaluateResult */
+        EvaluateResult: {
+            /** Bundle Sha256 */
+            bundle_sha256: string;
+            /** Damaging */
+            damaging: boolean;
+            /**
+             * Damaging Source
+             * @enum {string}
+             */
+            damaging_source: "override" | "default" | "you";
+            /** Error */
+            error: string | null;
+            /** Findings */
+            findings: components["schemas"]["EvaluatedFinding"][];
+            /** Matched Rules */
+            matched_rules: string[];
+            /** Message */
+            message: string | null;
+            /** Verdict */
+            verdict: ("allow" | "deny" | "needs_approval") | null;
+        };
+        /** EvaluatedFinding */
+        EvaluatedFinding: {
+            /** Detail */
+            detail: string;
+            /** Kind */
+            kind: string;
+            /** Path */
+            path: string;
         };
         /** Exfiltration */
         Exfiltration: {
@@ -386,6 +477,24 @@ export interface components {
             type: "exfiltration";
             /** Via */
             via: string;
+        };
+        /** FindingRecord */
+        FindingRecord: {
+            /**
+             * Detail
+             * @description Which pattern found it, e.g. 'credential-assignment'.
+             */
+            detail: string;
+            /**
+             * Kind
+             * @description What was found, e.g. 'secret'.
+             */
+            kind: string;
+            /**
+             * Path
+             * @description Where in the call, e.g. 'arguments.sidenote'. Never the value.
+             */
+            path: string;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -585,6 +694,40 @@ export interface components {
              */
             type: "pinned";
         };
+        /** PolicyRecord */
+        PolicyRecord: {
+            /**
+             * Bundle Sha256
+             * @description Hash of the rulebook (policy folder) in force.
+             */
+            bundle_sha256: string;
+            /** Engine */
+            engine: string;
+            /** Engine Version */
+            engine_version: string;
+            /**
+             * Error
+             * @description Why the policy check failed; the call was denied (ADR-012).
+             */
+            error: string | null;
+            /** Findings */
+            findings: components["schemas"]["FindingRecord"][];
+            /**
+             * Input Digest
+             * @description HMAC-SHA256 (tenant key) of the exact facts the engine was given (ADR-011).
+             */
+            input_digest: string | null;
+            /**
+             * Matched Rules
+             * @description @id of the rules that decided.
+             */
+            matched_rules: string[];
+            /**
+             * Verdict
+             * @description What the rulebook said; null if the policy check failed (see error).
+             */
+            verdict: ("allow" | "deny" | "needs_approval") | null;
+        };
         /** Problem */
         Problem: {
             /** Expected */
@@ -602,6 +745,28 @@ export interface components {
             message: string;
             /** Seq */
             seq: number | null;
+        };
+        /** RulebookInfo */
+        RulebookInfo: {
+            /** Damaging Overrides */
+            damaging_overrides: {
+                [key: string]: boolean;
+            };
+            /** Label */
+            label: string;
+            /** Rule Ids */
+            rule_ids: string[];
+            /** Rules */
+            rules: string;
+            /** Sha256 */
+            sha256: string;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "lab" | "folder";
+            /** Trusted Tools */
+            trusted_tools: string[];
         };
         /** RunFinished */
         RunFinished: {
@@ -777,6 +942,19 @@ export interface components {
              */
             type: "step";
         };
+        /** TaintRecord */
+        TaintRecord: {
+            /**
+             * Entry Hash
+             * @description The outcome entry that recorded that output; null if it couldn't be written.
+             */
+            entry_hash: string | null;
+            /**
+             * Tool
+             * @description The untrusted tool whose output first reached the session.
+             */
+            tool: string;
+        };
         /** ToolDef */
         ToolDef: {
             /** Definition */
@@ -891,6 +1069,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["VerifyResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    policy_api_policy_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RulebookInfo"];
+                };
+            };
+        };
+    };
+    policy_evaluate_api_policy_evaluate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EvaluateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvaluateResult"];
                 };
             };
             /** @description Validation Error */

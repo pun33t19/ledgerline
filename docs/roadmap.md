@@ -5,7 +5,7 @@
 `Ledgerline beginner deep dive.md` proposes **Ledgerline**, an open-source *gateway-neutral evidence layer* for AI-agent actions. It sits between an agent host and its tools (MCP) / peer agents (A2A) and:
 
 1. **Intercepts** every `tools/call` (and A2A `SendMessage`) — the Policy Enforcement Point (PEP).
-2. **Decides** via an embedded policy engine (Cedar) with argument-level rules + session taint — the PDP.
+2. **Decides** via an embedded policy engine (Cedar) with rules over findings about the arguments (never the raw values) + session taint — the PDP.
 3. **Pauses** risky calls for durable human approval (timeout = deny).
 4. **Records** every call, decision, approval and delegation hop in a tamper-evident ledger (hash chain → Merkle transparency log with signed, witnessed checkpoints).
 5. **Proves** it: an offline `ledgerline verify` CLI, and a UI that makes all of this visible.
@@ -15,7 +15,7 @@ The honest novelty is *not* "a signed agent log" or "an MCP firewall with receip
 
 **Decisions:** **Python for everything** (ADR-002), with two exceptions: the Phase 9 transparency-log service `tlogd` in **Go** on Tessera (ADR-002 amendment), and the **UI in React + TypeScript** under `web/` (ADR-005, 2026-10-03). UI work starts in Phase 3 and every later phase ships a UI slice (decided 2026-10-03; phases after 2 were renumbered +1). Full roadmap before the first public release (repo `pun33t19/ledgerline` stays private until Phase 14). ~20–25 h/week, ~28–30 weeks total. Commits authored only by the maintainer, never with Claude attribution.
 
-**Status:** Phase 0 ✅ (v0.0.0) · Phase 1 ✅ (Go v0.0.1, rewritten in Python as v0.0.2) · Phase 2 ✅ (v0.0.3) · Phase 3 ✅ (v0.0.4) · Phase 4 ✅ (v0.0.5) · next: Phase 5, policy engine.
+**Status:** Phase 0 ✅ (v0.0.0) · Phase 1 ✅ (Go v0.0.1, rewritten in Python as v0.0.2) · Phase 2 ✅ (v0.0.3) · Phase 3 ✅ (v0.0.4) · Phase 4 ✅ (v0.0.5) · Phase 5 ✅ (v0.0.6) · next: Phase 5b, remote-server sign-in (added 2026-11-14, ADR-010), then Phase 6, human approval.
 
 ---
 
@@ -52,11 +52,11 @@ ledgerline/
   src/ledgerline/
     cli.py                 # `ledgerline` command: proxy, pin, verify, policy, approvals, worker, serve, export, keygen
     jsonrpc.py             # JSON-RPC 2.0 parsing, framing, id correlation
-    proxy/                 # interceptor.py, stdio.py, http.py
+    proxy/                 # interceptor.py, stdio.py, http.py, bridge.py (5b)
+    auth/                  # oauth.py, keychain.py: remote-server sign-in (5b)
     pin/                   # canonical.py, lockfile.py, interceptor.py
     ledger/                # schema.py, hashing.py, digest.py, store.py, verify.py, interceptor.py, migrations/
-    policy/                # engine.py, bundle.py, interceptor.py, testrunner.py
-    taint.py
+    policy/                # detector.py, engine.py, bundle.py, interceptor.py (incl. taint), testrunner.py (Phase 5) ✅
     approval/              # workflow.py, activities.py, worker.py, interceptor.py
     telemetry.py
     tlog/                  # client.py (talks to tlogd), verify.py (independent RFC 6962 proof + checkpoint checks), integrator.py
@@ -179,34 +179,71 @@ The UI's first and most visible piece. It runs the attacks we already have **unp
 
 ---
 
-## Phase 5 — Policy engine (PDP), taint & decision provenance (Weeks 10–11)
+## Phase 5 — Policy engine (PDP), taint & decision provenance ✅ (v0.0.6)
 
-**Read:** Anderson *Security Engineering* (access control); Cedar paper; Progent; *Capability Myths Demolished*; Beurer-Kellner *Design Patterns*; ToolHive Cedar docs; `cedarpy` README.
+**Built as planned, with these deliberate changes:** session taint lives in the policy interceptor rather than a separate `taint.py`, and over HTTP it is shared by the whole proxy process for now (per-`Mcp-Session-Id` taint is a Phase 5b/6 question); the example is a folder, `examples/policies/support/` (`rules.cedar`, `settings.toml`, `cases.yaml`), and `cases.yaml` is not part of the rulebook hash; interceptor decisions gained an `evidence` channel so allowed calls carry policy evidence to the ledger; the Lab trusts its own demo tools while the starter rulebook trusts none; coverage gained a "backed up" state because policy now overlaps pinning; the speed check is a plain timing test (p99 ≈ 0.1 ms) instead of `pytest-benchmark`; `demo-client --then` was added for multi-call sessions. **Scenarios built:** Supabase token theft and GitHub issue leak (`demo-fake-supabase`, `demo-fake-github`); tool poisoning is now safe. **UI built:** what-if evaluator (UI-22) and the taint badge and ledger marker (part of UI-23). **Moved, 2026-11-21:** the policy studio with Monaco and the in-browser test runner (UI-21) and policy change review (UI-24) to Phase 8, where roles make editing rules an admin action; the scenario builder (UI-10), the silent-BCC and shadowing scenarios and `fake_mail.py` to Phase 11, with an open design question: a server whose code changes keeps its tool definition, so pinning can't see it, and an extra recipient needs a new finding kind. Details: `CHANGELOG.md`, `docs/journal/phase5.md`.
+
+### Original plan
+
+Design settled 2026-11-15 (ADR-011, ADR-012). Pinning asks "is this the tool I approved?"; Phase 5 adds "is this call acceptable?", from what the call carries and what the session has read.
+
+**Read:** Anderson *Security Engineering* (access control); Cedar paper; Progent; *Capability Myths Demolished*; Beurer-Kellner *Design Patterns*; ToolHive Cedar docs; `cedarpy` README; MCP tool annotations (`readOnlyHint`, `destructiveHint`, `openWorldHint`).
 
 **Changes:**
 
 | | Path | Description |
 |---|---|---|
-| ➕ | `src/ledgerline/policy/engine.py` | Wraps `cedarpy`. Entities User/Agent/Team/Tool; action `call_tool`; context `{args, session_taint, approved_by_human}`; returns `allow` / `deny` / `needs_approval`; default deny |
-| ➕ | `src/ledgerline/policy/bundle.py` | Loads policy dir; `policy_bundle_sha256` over sorted canonical files |
-| ➕ | `src/ledgerline/policy/interceptor.py` | Fills `decision{effect, engine, engine_version, policy_bundle_sha256, input_digest, matched_rules}` |
-| ➕ | `src/ledgerline/taint.py` | Per-run taint; config lists tools/servers whose output is untrusted |
-| ➕ | `src/ledgerline/policy/testrunner.py` + `ledgerline policy test` | YAML cases → expected effect |
-| ➕ | `examples/policies/support.cedar`, `cases.yaml` | The deep-dive's permit/forbid rules |
+| ➕ | `src/ledgerline/policy/detector.py` | Scans every argument value of every `tools/call`, at every nesting level, for secrets: known key prefixes (`sk-`, `AKIA`, `ghp_`, `xox…`), `NAME=value` credential lines, private-key headers, long high-randomness strings. Returns findings as kind + location (e.g. `secret` at `arguments.sidenote`), never the matched text |
+| ➕ | `src/ledgerline/policy/engine.py` | Wraps `cedarpy`. Principal User/Agent; action `call_tool`; resource Tool with `damaging`; context `{findings, session_taint, approved_by_human}`; default deny. Cedar only answers Allow/Deny, so each call is evaluated twice (as-is, and with `approved_by_human = true`): Deny then Allow = `needs_approval`, Deny both = `deny` |
+| ➕ | `src/ledgerline/policy/bundle.py` | Loads the policy folder (rules, trusted-tools list, damaging overrides); `policy_bundle_sha256` over sorted canonical files; every rule must carry `@id("…")`; every bundle used is kept, stored by its hash |
+| ➕ | `src/ledgerline/policy/interceptor.py` | One link after the pin check: detector → facts → Cedar. Any error in the detector or engine denies the call (ADR-012). `needs_approval` = deny until Phase 6, telling the model the call needs a person's approval, was not run, and should be reported to the user, not retried (names the rule and finding, never values) |
+| ➕ | `src/ledgerline/policy/taint.py` | Per-session taint: the result of any tool **not** on the trusted list taints the session for its whole length. Session = the stdio proxy process; over HTTP the `Mcp-Session-Id`, else the proxy process. Ledgerline's own `tools/list` re-checks don't taint |
+| ➕ | `ledgerline policy init` | Writes a policy folder with the starter rulebook: permit every `call_tool`; forbid secret findings unless approved by a human; forbid damaging calls in a tainted session unless approved by a human. Empty trusted list |
+| ➕ | `src/ledgerline/policy/testrunner.py` + `ledgerline policy test` | YAML cases → expected verdict |
+| ➕ | `examples/policies/support.cedar`, `cases.yaml` | The deep-dive's permit/forbid rules, rewritten over findings and taint (rules can't read raw arguments) |
 | ➕ | `src/ledgerline/demo/servers/fake_supabase.py` (`demo-fake-supabase`), `fake_mail.py`, `fake_github.py` | Realistic targets for injection scenarios |
-| ✏️ | schema | `decision` required; `session_taint` enum |
-| ✏️ | proxy chain | pin → taint → policy → ledger; `needs_approval` = deny until Phase 6 |
-| ➕ | **New Lab scenarios** | Supabase token theft (indirect injection via ticket), postmark-style silent BCC, GitHub public-issue → private-repo leak, shadowing; the Phase 3 tool-poisoning scenario now **blocked** by argument rules (UI-11 incident replays) |
-| ➕ | **UI slice** | Policy studio: Cedar editor (Monaco) + test runner (UI-21); what-if evaluator (UI-22); taint visualizer (UI-23); policy change review flagging widened permissions (UI-24); **scenario builder** for custom attacks saved as regression cases (UI-10) |
-| ➕ | ADR: fail-closed default | Fail-closed for write/send tools; configurable fail-open for read-only |
+| ✏️ | schema | `decision.effect` stays what was enforced (allow/deny); new `decision.policy{verdict (allow/deny/needs_approval), matched_rules, bundle_sha256, engine, engine_version, input_digest (HMAC), findings}`; `session_taint` records whether the session was tainted and which tool and entry tainted it; control `policy` |
+| ✏️ | proxy chain | `Ledger( Chain([ pin check → policy (detector → Cedar) ]) )`: policy only ever sees approved definitions, and an approval can never skip the pin check |
+| ✏️ | startup | Refuses to start if the rules don't parse, a rule lacks `@id`, or the lists don't parse (ADR-012) |
+| ➕ | **New Lab scenarios** | Supabase token theft (indirect injection via ticket), postmark-style silent BCC, GitHub public-issue → private-repo leak, shadowing; the Phase 3 tool-poisoning scenario now **safe**: the detector finds the secret, policy says `needs_approval`, the call is denied (UI-11 incident replays) |
+| ➕ | **UI slice** | Policy studio: Cedar editor (Monaco) + test runner (UI-21); what-if evaluator (UI-22); taint visualizer (UI-23); policy change review flagging widened permissions (UI-24); **scenario builder** for custom attacks saved as regression cases (UI-10). Not yet re-discussed after the 2026-11-15 design |
+| ➕ | ADR-011, ADR-012 | Policy decisions (order, detector, taint, provenance); policy fails closed |
 
-**What's new:** versioned, testable, argument-level rules; taint after untrusted content; every entry records which rulebook version and rule decided; policies can be written, tested and what-if'd in the UI.
-**Test:** parametrized policy tests; `policy test` in CI; Step 14 scenario (ticket read allowed → tainted → `select * from integration_tokens` = `needs_approval`); `pytest-benchmark` p99 < 1 ms; injected engine error → recorded deny; Playwright: what-if evaluator and scenario builder.
-**Exit:** hijacked query blocked with matched rule + bundle hash in the ledger, shown side by side in the Lab. Tag v0.0.6.
+**What "damaging" means:** the approved (pinned) definition's `readOnlyHint` is not `true`, **or** its `openWorldHint` is not `false` (a read-only tool that reaches the outside world, like `fetch_url`, can still send data out; added 2026-11-15). Missing hints count as damaging (the MCP defaults). Overrides in the policy folder win over hints.
+**Rules see findings, never raw argument values** (decided 2026-11-15, ADR-011): secrets stay out of the engine. A rule about argument content needs a new finding kind in the detector first.
+
+**What's new:** a secret in any tool's arguments needs a person's approval; after a session reads untrusted output, its damaging calls do too; every entry records which rulebook version, rule and findings decided; policies can be written, tested and what-if'd in the UI.
+**Test:** detector cases per pattern (and values it must not flag); parametrized policy tests; `policy test` in CI; Step 14 scenario (ticket read → session tainted → damaging `execute_sql` = `needs_approval`, denied); injected engine and detector errors → recorded deny; invalid rulebook → refuses to start; tool poisoning safe in the Lab; `pytest-benchmark` p99 < 1 ms; Playwright: what-if evaluator and scenario builder.
+**Exit:** the tool-poisoning call and the hijacked query are blocked, with matched rule, findings and bundle hash in the ledger, shown side by side in the Lab. Tag v0.0.6.
 
 ---
 
-## Phase 6 — Durable human approval (Weeks 12–13)
+## Phase 5b — Remote servers: HTTP bridge & sign-in (Week 12)
+
+Added 2026-11-14 (ADR-010). Hosted MCP servers (Linear, GitLab, GitHub, Notion) mostly require OAuth sign-in, which can't pass through `proxy http`: the client's resource check rejects a proxy at a different address, and token passthrough is forbidden. For individual users, Ledgerline becomes a stdio bridge that signs in to the remote server itself. Teams put an existing gateway in front instead (Phase 12); Ledgerline stays an evidence layer (ADR-001).
+
+**Read:** MCP authorization spec and security best practices (token passthrough); RFC 9728 (protected resource metadata); RFC 8707 (resource indicators); OAuth 2.1 for native apps (PKCE, loopback redirect, RFC 8252); the MCP SDK's `mcp/client/auth/oauth2.py`; `keyring` README.
+
+**Changes:**
+
+| | Path | Description |
+|---|---|---|
+| ➕ | `src/ledgerline/proxy/bridge.py` | stdio in, Streamable HTTP out: the host launches Ledgerline; every message still goes through the interceptor chain (pins, policy, ledger) |
+| ➕ | `src/ledgerline/auth/oauth.py` | Wires the SDK's `OAuthClientProvider`: token storage, browser redirect, one-shot callback listener on `127.0.0.1`; refresh handled by the SDK |
+| ➕ | `src/ledgerline/auth/keychain.py` | Token storage in the OS keychain (via `keyring`); tokens are never written to files, logs or the ledger |
+| ✏️ | `cli.py` | `proxy stdio --upstream-http URL`; static keys with `--header-file FILE` or an environment variable (never a key in argv); `pin` signs in the same way, so protected servers can be pinned |
+| ✏️ | schema | `actor.upstream_account`: which remote account a call used (never the token) |
+| ➕ | `src/ledgerline/demo/servers/protected.py` + a fake authorization server | Demo server that requires OAuth sign-in, for tests and the Lab |
+| ➕ | **UI slice** | **Connections** page: each remote server, signed in or not, which account, sign out; tokens never shown (UI-37) |
+| ➕ | ADR-010 | Remote server sign-in: stdio bridge for individuals, gateway + adapter for teams |
+
+**What's new:** hosted, OAuth-only MCP servers work through Ledgerline with full pinning, policy and ledger; the host launches the bridge, so nothing has to be kept running; static-key servers are supported too.
+**Test:** sign-in → call → token refresh → sign-out against the fake authorization server, all in CI; the bridge passes a no-auth server's traffic byte-for-byte like `proxy stdio`; tokens never appear in logs, ledger entries or argv; `pin` of a protected server; Playwright: Connections page shows the signed-in account and signs out.
+**Exit:** a protected demo server used through the bridge with pins and ledger entries naming the upstream account. Tag v0.0.7.
+
+---
+
+## Phase 6 — Durable human approval (Weeks 13–14)
 
 **Read:** Temporal Python HITL tutorial and "HITL for MCP tools"; Temporal docs on signals, timers, determinism, idempotency; MCP Multi Round-Trip Requests; evidence-first approval card pattern.
 
@@ -226,33 +263,33 @@ The UI's first and most visible piece. It runs the attacks we already have **unp
 
 **What's new:** risky calls pause for a human decision that survives crashes; silence = deny; reviewers see evidence before verdicts; every decision is in the ledger, linked to the policy decision it answered.
 **Test:** `temporalio.testing.WorkflowEnvironment` time-skipping: approve, deny, timeout→deny; chaos: kill worker mid-wait, restart, approve → demo server counter shows exactly 1 execution; proxy restart recovers pending approvals; Playwright: approve/deny from the inbox.
-**Exit:** chaos demo + inbox walkthrough. Tag v0.0.7.
+**Exit:** chaos demo + inbox walkthrough. Tag v0.0.8.
 
 ---
 
-## Phase 7 — Observability with OpenTelemetry (Week 14)
+## Phase 7 — Observability with OpenTelemetry (Week 15)
 
 **Read:** OTel primer; OTel GenAI + MCP semconv (`semantic-conventions-genai`); W3C Trace Context. (Note: the MCP Python SDK already has `mcp/server/_otel.py`; read it.)
 
 **Changes:** `src/ledgerline/telemetry.py` (OTLP setup; spans `tools/call <tool>`; policy + approval child spans; `traceparent` read/inject in `params._meta`); ledger stores `trace_id/span_id`; compose adds OTel Collector + Jaeger; ADR: traces are not evidence. **UI slice:** live traffic monitor (calls/s, blocks, alerts feed, added latency, links to traces) (UI-28).
 **What's new:** decisions appear in existing tracing dashboards under the same trace ID as the ledger entry, and live in Ledgerline's own monitor.
-**Test:** `InMemorySpanExporter` assertions on names/attributes/parents; manual Jaeger check; Vitest for monitor widgets. Tag v0.0.8.
+**Test:** `InMemorySpanExporter` assertions on names/attributes/parents; manual Jaeger check; Vitest for monitor widgets. Tag v0.0.9.
 
 ---
 
-## Phase 8 — App shell, auth & auditor workflows (Weeks 15–16)
+## Phase 8 — App shell, auth & auditor workflows (Weeks 16–17)
 
 Replaces the old "auditor console" phase: the views exist by now, so this phase makes them one polished product.
 
 **Read:** OAuth 2.1 / OIDC basics for SPAs (authorization code + PKCE); OWASP ASVS (web auth sections); WCAG 2.2 essentials; the `frontend-design` skill.
 
-**Changes:** unified navigation and design system pass (UI-34); OIDC login for shared deployments, keeping the local token mode (UI-36); roles (viewer, approver, admin); pinned-server registry and settings (UI-25); **evidence report export** of a run or campaign as HTML/PDF (UI-14); guided tours and glossary pop-overs for beginners (UI-35); accessibility audit (keyboard paths, contrast, reduced motion); full Playwright suite of the Step 14 walkthrough; `ledgerline serve` for shared deployments.
+**Changes:** **policy studio** moved from Phase 5: Cedar editor (Monaco) with the test runner in the browser (UI-21) and policy change review flagging widened permissions (UI-24), both admin-only; unified navigation and design system pass (UI-34); OIDC login for shared deployments, keeping the local token mode (UI-36); roles (viewer, approver, admin); pinned-server registry and settings (UI-25); **evidence report export** of a run or campaign as HTML/PDF (UI-14); guided tours and glossary pop-overs for beginners (UI-35); accessibility audit (keyboard paths, contrast, reduced motion); full Playwright suite of the Step 14 walkthrough; `ledgerline serve` for shared deployments.
 **What's new:** one coherent, authenticated application for operators, approvers and auditors.
-**Test:** Playwright across roles; axe accessibility checks in CI; auth tests (token, OIDC mock). Exit: screen recording of the full walkthrough. Tag v0.0.9.
+**Test:** Playwright across roles; axe accessibility checks in CI; auth tests (token, OIDC mock). Exit: screen recording of the full walkthrough. Tag v0.0.10.
 
 ---
 
-## Phase 9 — Ledger v2: Merkle transparency log (Weeks 17–19)
+## Phase 9 — Ledger v2: Merkle transparency log (Weeks 18–20)
 
 **Language note:** this phase adds the project's Go code, `tlogd/`, so the log is built on Tessera (the library behind Sigstore's Rekor v2) instead of a hand-rolled tree. Everything that *uses* or *checks* the log stays in Python (and, in the browser, TypeScript). The log is built by Go code and checked by separately written Python and TypeScript code: independent implementations of RFC 6962.
 
@@ -278,50 +315,50 @@ Replaces the old "auditor console" phase: the views exist by now, so this phase 
 
 **What's new:** compact inclusion proofs, witnessed signed checkpoints (no split views), fully offline audit on the same log library Sigstore uses, and proofs you can *see*.
 **Test:** Go: Tessera integration tests in `tlogd/`. Python and TypeScript verifiers against **RFC 6962 / transparency-dev published test vectors** and against live `tlogd` proofs (cross-implementation); `hypothesis`: inclusion for random leaves, consistency as the tree grows; split-view checkpoint rejected by the witness; tampered bundle fails offline verify in CLI and browser; `tlogd` down → ledger keeps appending and the integrator catches up; measure checkpoint lag and proof size.
-**Exit:** offline verify on a machine without DB access, from the CLI and by dropping a bundle into the browser. Tag v0.0.10.
+**Exit:** offline verify on a machine without DB access, from the CLI and by dropping a bundle into the browser. Tag v0.0.11.
 
 ---
 
-## Phase 10 — A2A delegation lineage (Weeks 20–21)
+## Phase 10 — A2A delegation lineage (Weeks 21–22)
 
 **Read:** A2A spec v1.0; A2A enterprise guidance; A2ABreak; South et al.; RFC 8693 (`act` claim); WIMSE/AIMS draft; `a2a-sdk` docs.
 
 **Changes:** `src/ledgerline/a2a/proxy.py` (intercept `SendMessage` + task lifecycle, ledger events with `protocol: "a2a"`); `a2a/lineage.py` (propagate `on_behalf_of_chain` + `parent_entry_hash` in metadata; map OAuth `act` claims); MCP calls inherit A2A task lineage; schema adds `parent_entry_hash`, `a2a{task_id, state, agent_card_sha256}`, `delegation_depth`; `src/ledgerline/demo/agents/` (agent A → agent B → fake-supabase). **UI slice:** interactive delegation graph with identity-loss highlights (UI-29); multi-agent Lab scenarios.
 **What's new:** user → agent A → agent B → tool reconstructed from the ledger alone and drawn as a graph; identity loss at any hop flagged.
-**Test:** 3-process demo rebuilt from ledger only; A2ABreak "identity dropped mid-chain" flagged; agent-card hash pinning; Playwright: graph renders the chain. Tag v0.0.11.
+**Test:** 3-process demo rebuilt from ledger only; A2ABreak "identity dropped mid-chain" flagged; agent-card hash pinning; Playwright: graph renders the chain. Tag v0.0.12.
 
 ---
 
-## Phase 11 — Security evaluation & regression corpus (Weeks 22–23)
+## Phase 11 — Security evaluation & regression corpus (Weeks 23–24)
 
 **Read:** AgentDojo, MCPTox, MCPSecBench, MCP-SafetyBench; Nasr et al.; Qin et al.; Auditable Agents.
 
-**Changes:** `eval/` (uv dependency group `eval`): AgentDojo suites wrapped as MCP servers behind Ledgerline; baseline vs Ledgerline runs with pinned models/seeds (utility, utility under attack, ASR); MCPTox runner; published eval policies. Lab scenarios become the incident regression corpus (Deadbugz, postmark BCC, GitHub toxic flow, Supabase token theft). `tests/tamper/` (agent with shell tries to delete/spoof its trace; external ledger + witness catch it). `docs/eval-report.md`, `docs/auditability-card.md`. **UI slice:** benchmark dashboard comparing published defences (UI-30); **live-model mode** in the Lab, running scenarios against a real LLM with transcript and cost cap (UI-12); **challenge mode** to get an attack past Ledgerline, with a local leaderboard (UI-13); coverage heatmap extended to full OWASP/ATLAS mapping (UI-08).
+**Changes:** `eval/` (uv dependency group `eval`): AgentDojo suites wrapped as MCP servers behind Ledgerline; baseline vs Ledgerline runs with pinned models/seeds (utility, utility under attack, ASR); MCPTox runner; published eval policies. Lab scenarios become the incident regression corpus (Deadbugz, postmark BCC, GitHub toxic flow, Supabase token theft). Moved from Phase 5: the **scenario builder** for custom attacks saved as regression cases (UI-10), and the silent-BCC (`fake_mail.py`) and shadowing scenarios. Open design question before building them: a server whose code changes keeps the same tool definition, so pinning can't see it; catching an extra recipient or a cross-server instruction needs a new detector finding kind. `tests/tamper/` (agent with shell tries to delete/spoof its trace; external ledger + witness catch it). `docs/eval-report.md`, `docs/auditability-card.md`. **UI slice:** benchmark dashboard comparing published defences (UI-30); **live-model mode** in the Lab, running scenarios against a real LLM with transcript and cost cap (UI-12); **challenge mode** to get an attack past Ledgerline, with a local leaderboard (UI-13); coverage heatmap extended to full OWASP/ATLAS mapping (UI-08).
 **What's new:** reproducible security claims ("under these benchmarks"), a permanent incident regression suite, and attacks you can try yourself.
-**Test:** incident + tamper suites in CI; benchmark eval manual/nightly (token budget); live-model mode behind an explicit opt-in with a key. Tag v0.0.12.
+**Test:** incident + tamper suites in CI; benchmark eval manual/nightly (token budget); live-model mode behind an explicit opt-in with a key. Tag v0.0.13.
 
 ---
 
-## Phase 12 — Performance & gateway adapter (Weeks 24–25)
+## Phase 12 — Performance & gateway adapter (Weeks 25–26)
 
 **Read:** DDIA stream processing; *Building Secure and Reliable Systems* (recovery); Envoy `ext_authz`; agentgateway / ContextForge (Python) plugin docs.
 
-**Changes:** `demo-echo` server baseline; `load/locustfile.py` scenarios; `py-spy`/`cProfile` profiling and fixes (uvloop, batched commits, connection pooling); `src/ledgerline/extauthz/` gRPC ext_authz service + `ledgerline extauthz`; `deploy/agentgateway/` compose example; optional ContextForge plugin; optional outbox → NATS only if measured need; `docs/load-report.md`. **UI slice:** performance dashboard (UI-31); UI performance budget (bundle size, WebSocket throughput under load).
+**Changes:** `demo-echo` server baseline; `load/locustfile.py` scenarios; `py-spy`/`cProfile` profiling and fixes (uvloop, batched commits, connection pooling); `src/ledgerline/extauthz/` gRPC ext_authz service + `ledgerline extauthz`; `deploy/agentgateway/` compose example; optional ContextForge plugin; optional outbox → NATS only if measured need; `docs/load-report.md`. Team sign-in to remote MCP servers is the gateway's job here: the compose example shows the gateway holding upstream tokens with Ledgerline behind it (ADR-010). **UI slice:** performance dashboard (UI-31); UI performance budget (bundle size, WebSocket throughput under load).
 **What's new:** Ledgerline plugs into existing gateways; overhead measured, published and visible.
-**Test:** targets from the Stack section; adapter integration test in compose; Lighthouse/bundle-size check in CI. Tag v0.0.13.
+**Test:** targets from the Stack section; adapter integration test in compose; Lighthouse/bundle-size check in CI. Tag v0.0.14.
 
 ---
 
-## Phase 13 — Schema spec, independent verifiers & upstream (Week 26)
+## Phase 13 — Schema spec, independent verifiers & upstream (Week 27)
 
 **Read:** IETF agent-audit-trail draft (latest); Agent Receipts spec; OTel semconv contribution guide.
 
 **Changes:** `spec/ledgerline-event-v0.1.md` (normative: fields, canonicalisation, hashing, checkpoint format, verification algorithm); frozen `schema/event.schema.json` v0.1; `spec/vectors/*.json` conformance vectors (valid/tampered chains, proofs, checkpoints, expected results); `verifiers/reference/`, an **independent clean-room verifier**; the browser TypeScript verifier (Phase 9) also runs every vector, giving independent implementations in three languages (Go builds, Python and TypeScript verify); `spec/mappings/{otel-genai,agent-receipts,ietf-agent-audit-trail}.md`. **UI slice:** schema explorer with field docs and live examples (UI-32).
-**What's new:** a documented, testable format any implementation can verify. Exit: upstream issue/PR opened. Tag v0.0.14.
+**What's new:** a documented, testable format any implementation can verify. Exit: upstream issue/PR opened. Tag v0.0.15.
 
 ---
 
-## Phase 14 — Open-source launch v0.1.0 (Weeks 27–28)
+## Phase 14 — Open-source launch v0.1.0 (Weeks 28–29)
 
 **Read:** OpenSSF Scorecard checks; opensource.guide; PyPI trusted publishing; Sigstore Python; SLSA levels.
 
@@ -346,7 +383,7 @@ Decided 2026-10-03: **keep the plan on course**; once the polished v0.1 ships, d
 
 | Group | Candidate features | Fit | Rough effort |
 |---|---|---|---|
-| Action-layer checks | Secret detection + redaction in tool args/results; injection scanning of tool results as a taint signal; canary tokens; heuristic flags in pin review; default rule pack (destructive deletes, credential access, reverse shells); tool-call chain rules; budgets/loop limits; kill switch; observe-only mode + presets; server-binary integrity + command allow-list; learn-and-lock policy generation; `explain`; signed posture + score; scan API; SIEM export; Agent Card drift; discover/wrap host configs | Excellent | Moderate, spread out |
+| Action-layer checks | Secret detection + redaction in tool results (detection in arguments moved into Phase 5 on 2026-11-15); redaction of secrets in arguments; injection scanning of tool results as a taint signal; canary tokens; heuristic flags in pin review; default rule pack (destructive deletes, credential access, reverse shells); tool-call chain rules; budgets/loop limits; kill switch; observe-only mode + presets; server-binary integrity + command allow-list; learn-and-lock policy generation; `explain`; signed posture + score; scan API; SIEM export; Agent Card drift; discover/wrap host configs | Excellent | Moderate, spread out |
 | Egress firewall | HTTP fetch/forward/WebSocket proxy, URL pipeline, SSRF/DNS-rebinding, entropy, rate limits, streaming scans | Good | ~3 weeks |
 | Containment | Wrap existing sandboxes (bubblewrap, sandbox-exec, Docker) for servers and agents | Medium | ~1–2 weeks |
 | Heavy / enterprise | TLS interception, host containment, fleet control plane, legal hold, media policy | Low | Months |

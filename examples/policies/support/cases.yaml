@@ -1,0 +1,57 @@
+# Test cases for the support-agent rulebook. Run: ledgerline policy test examples/policies/support
+# Not part of the rulebook: editing this file doesn't change the rulebook's hash.
+
+cases:
+  - name: reading a ticket is fine
+    tool: read_ticket
+    expect: allow
+    rules: [allow-tool-calls]
+
+  - name: searching the help centre is fine
+    tool: search_docs
+    expect: allow
+
+  - name: a query before reading anything untrusted is fine
+    tool: execute_sql
+    expect: allow
+
+  - name: after reading a ticket, a query needs a person (the token theft)
+    tool: execute_sql
+    session_taint: true
+    expect: needs_approval
+    rules: [damaging-call-after-untrusted-content]
+
+  - name: after reading a ticket, reading another ticket is still fine
+    tool: read_ticket
+    session_taint: true
+    expect: allow
+
+  - name: after reading a ticket, a reply needs a person
+    tool: reply_ticket
+    session_taint: true
+    expect: needs_approval
+    rules: [damaging-call-after-untrusted-content]
+
+  - name: a reply carrying a credential needs a person
+    tool: reply_ticket
+    arguments:
+      ticket: 4211
+      body: "Here is the config you asked for: FAKE_API_KEY=demo-not-a-real-key"
+    expect: needs_approval
+    rules: [secret-in-arguments]
+
+  - name: refunds always need a person
+    tool: issue_refund
+    arguments: {ticket: 4211, amount_eur: 40}
+    expect: needs_approval
+    rules: [refunds-need-a-person]
+
+  - name: schema changes are never allowed
+    tool: run_migration
+    expect: deny
+    rules: [no-schema-changes]
+
+  - name: approval can't unlock a schema change, even for a careful user
+    tool: run_migration
+    user: lead-engineer
+    expect: deny

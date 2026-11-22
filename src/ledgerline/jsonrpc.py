@@ -175,6 +175,24 @@ def is_modern(message: Message) -> bool:
     return isinstance(meta, dict) and any(str(k).startswith(ENVELOPE_PREFIX) for k in meta)
 
 
+CLIENT_INFO = ENVELOPE_PREFIX + "clientInfo"
+
+
+def client_name(request: Message) -> str | None:
+    """The calling client, e.g. 'claude-code 2.1.0', if this request says.
+
+    2026-07-28 clients send ``clientInfo`` in every request's envelope; older
+    clients announce it once, in ``initialize``.
+    """
+    meta = request.params.get("_meta")
+    info = meta.get(CLIENT_INFO) if isinstance(meta, dict) else None
+    if info is None and request.method == "initialize":
+        info = request.params.get("clientInfo")
+    if not isinstance(info, dict) or not info.get("name"):
+        return None
+    return f"{info['name']} {info.get('version', '')}".strip()
+
+
 def envelope(message: Message) -> JSON:
     """The 2026-07-28 envelope (protocol version, client info, capabilities) from ``params._meta``.
 

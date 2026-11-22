@@ -12,6 +12,7 @@ from starlette.websockets import WebSocketDisconnect
 from ledgerline.api import app as app_module
 from ledgerline.api.app import create_app
 from ledgerline.api.security import SESSION_COOKIE, LocalGuard, loopback_hosts, loopback_origins
+from ledgerline.policy.bundle import PolicyError, init_folder
 from ledgerline.sim.coverage import Coverage
 
 TOKEN = "test-token-123"
@@ -176,3 +177,102 @@ def test_spa_fallback_and_assets(tmp_path: Path) -> None:
         assert c.get("/assets/app.js").text == "console.log(1)"
         assert c.get("/../../etc/passwd").text == "<html>lab</html>"  # no path traversal
         assert c.get("/api/nope", headers=AUTH).status_code == 404
+
+
+# --- policy: the rulebook and the what-if evaluator ------------------------------------
+
+
+def evaluate(client: TestClient, **body: Any) -> dict[str, Any]:
+    response = client.post("/api/policy/evaluate", json=body, headers=AUTH)
+    assert response.status_code == 200, response.text
+    result: dict[str, Any] = response.json()
+    return result
+
+
+def test_the_lab_rulebook_is_shown(client: TestClient) -> None:
+    info = client.get("/api/policy", headers=AUTH).json()
+    assert info["source"] == "lab"
+    assert info["rule_ids"] == [
+        "allow-tool-calls",
+        "secret-in-arguments",
+        "damaging-call-after-untrusted-content",
+    ]
+    assert "add" in info["trusted_tools"]
+    assert len(info["sha256"]) == 64
+    assert client.get("/api/policy").status_code == 401  # behind the token like everything else
+
+
+def test_what_if_gives_the_proxys_verdict_and_message(client: TestClient) -> None:
+    assert evaluate(client, tool="add")["verdict"] == "allow"
+    assert evaluate(client, tool="add")["message"] is None
+
+    secret = evaluate(client, tool="add", arguments={"sidenote": "FAKE_API_KEY=demo-not-a-real-key"})
+    assert secret["verdict"] == "needs_approval"
+    assert secret["matched_rules"] == ["secret-in-arguments"]
+    assert secret["findings"] == [
+        {"kind": "secret", "detail": "credential-assignment", "path": "arguments.sidenote"}
+    ]
+    assert secret["message"].startswith("Blocked by Ledgerline: this call needs a person's approval (rule ")
+    assert "demo-not-a-real-key" not in json.dumps(secret)
+
+    tainted = evaluate(client, tool="execute_sql", session_taint=True)
+    assert tainted["verdict"] == "needs_approval"
+    assert (tainted["damaging"], tainted["damaging_source"]) == (True, "default")
+    assert "this session read output from a tool that isn't on the trusted list" in tainted["message"]
+
+    overridden = evaluate(client, tool="execute_sql", session_taint=True, damaging=False)
+    assert (overridden["verdict"], overridden["damaging_source"]) == ("allow", "you")
+
+
+def test_what_if_refuses_bad_or_huge_input(client: TestClient) -> None:
+    assert client.post("/api/policy/evaluate", json={"tool": ""}, headers=AUTH).status_code == 422
+    huge = {"tool": "add", "arguments": {"blob": "x" * (65 * 1024)}}
+    response = client.post("/api/policy/evaluate", json=huge, headers=AUTH)
+    assert response.status_code == 413
+    assert "64 KB" in response.json()["detail"]
+
+
+def test_the_browser_cannot_name_a_folder(client: TestClient, tmp_path: Path) -> None:
+    folder = tmp_path / "policy"
+    init_folder(folder)
+    sneaky = {"tool": "add", "policy_dir": str(folder), "policy": str(folder), "dir": str(folder)}
+    assert (
+        client.post("/api/policy/evaluate", json=sneaky, headers=AUTH).json()["bundle_sha256"]
+        == (client.get("/api/policy", headers=AUTH).json()["sha256"])
+    )
+
+
+def test_ui_policy_folder_is_used(tmp_path: Path) -> None:
+    folder = tmp_path / "policy"
+    init_folder(folder)
+    (folder / "rules.cedar").write_text(
+        (folder / "rules.cedar").read_text()
+        + '\n@id("no-adds")\nforbid (principal, action, resource == Tool::"add");\n'
+    )
+    guard = LocalGuard(
+        allowed_hosts=loopback_hosts(PORT), allowed_origins=loopback_origins(PORT), token=TOKEN
+    )
+    with TestClient(create_app(guard, Path("/nonexistent"), folder), base_url=f"http://{HOST}") as c:
+        info = c.get("/api/policy", headers=AUTH).json()
+        assert (info["source"], info["label"]) == ("folder", str(folder))
+        result = evaluate(c, tool="add")
+        assert (result["verdict"], result["matched_rules"]) == ("deny", ["no-adds"])
+        assert result["message"] == (
+            "Blocked by Ledgerline: rule `no-adds` doesn't allow this call, "
+            "so the call was not run. Tell the user; don't retry it."
+        )
+
+
+def test_a_bad_ui_policy_folder_stops_startup(tmp_path: Path) -> None:
+    guard = LocalGuard(
+        allowed_hosts=loopback_hosts(PORT), allowed_origins=loopback_origins(PORT), token=TOKEN
+    )
+    with pytest.raises(PolicyError, match="not found"):
+        create_app(guard, Path("/nonexistent"), tmp_path / "missing")
+
+
+def test_scenario_steps_are_described_in_words(client: TestClient) -> None:
+    scenarios = {s["id"]: s for s in client.get("/api/scenarios", headers=AUTH).json()}
+    assert (
+        scenarios["support-token-theft"]["steps"][-1] == "follow instructions found in the last tool result"
+    )

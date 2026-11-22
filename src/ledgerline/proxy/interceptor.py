@@ -9,12 +9,17 @@ For each client request the proxy asks the interceptor chain for a decision:
 Responses coming back from the server go through the chain too (so tool
 listings can be inspected). Every later phase (ledger, policy, approvals,
 telemetry) is another interceptor added to the chain.
+
+Any decision can carry ``evidence``: a note for the ledger about why it was
+made (e.g. which policy rules matched). The chain merges every link's evidence
+into the decision it returns. Evidence is never sent to the client or the
+server, so a ``Forward`` with evidence still forwards the original bytes.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from typing import Literal, Protocol
 
 from ledgerline.jsonrpc import JSON, Message, encode, parse
@@ -28,6 +33,8 @@ Direction = Literal["client→server", "server→client", "proxy→client", "pro
 class Forward:
     """Pass the message on unchanged."""
 
+    evidence: JSON = field(default_factory=dict)  # for the ledger only, keyed by control
+
 
 @dataclass(frozen=True)
 class Replace:
@@ -36,6 +43,7 @@ class Replace:
     body: JSON
     reason: str = ""
     control: str = ""  # which control made the change (see proxy/events.py)
+    evidence: JSON = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -45,6 +53,7 @@ class Block:
     response: JSON
     reason: str
     control: str = ""  # which control made the decision (see proxy/events.py)
+    evidence: JSON = field(default_factory=dict)
 
 
 Decision = Forward | Replace | Block
@@ -107,14 +116,23 @@ class Chain(Interceptor):
     @staticmethod
     async def _run(message: Message, call: _Hook, interceptors: Iterable[Interceptor]) -> Decision:
         decision: Decision = FORWARD
+        evidence: JSON = {}
         for interceptor in interceptors:
             step = await call(interceptor, message)
+            evidence.update(step.evidence)
             if isinstance(step, Block):
-                return step
+                return _with_evidence(step, evidence)
             if isinstance(step, Replace):
                 decision = step
                 message = parse(encode(step.body).rstrip(b"\n"))
+        return _with_evidence(decision, evidence)
+
+
+def _with_evidence(decision: Decision, evidence: JSON) -> Decision:
+    """``decision`` carrying all the evidence gathered so far (the same object if nothing changes)."""
+    if decision.evidence == evidence:
         return decision
+    return replace(decision, evidence={**evidence})
 
 
 class _Hook(Protocol):

@@ -1,4 +1,7 @@
-"""The ledger entry, version 0.1: the public format (``schema/event.schema.json`` is generated from it).
+"""The ledger entry, version 0.2: the public format (``schema/event.schema.json`` is generated from it).
+
+0.2 (Phase 5) adds ``decision.policy``: what the rulebook said and why. Entries
+written as 0.1 are still read, and their hashes still verify.
 
 Every entry has every field, with ``null`` where a value doesn't apply yet, so
 the bytes that get hashed never depend on which fields a writer chose to omit.
@@ -19,7 +22,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-SCHEMA_VERSION = "0.1"
+SCHEMA_VERSION = "0.2"
 HEX64 = r"^[0-9a-f]{64}$"
 
 
@@ -35,10 +38,42 @@ class Actor(_Strict):
     )
 
 
+class FindingRecord(_Strict):
+    kind: str = Field(description="What was found, e.g. 'secret'.")
+    detail: str = Field(description="Which pattern found it, e.g. 'credential-assignment'.")
+    path: str = Field(description="Where in the call, e.g. 'arguments.sidenote'. Never the value.")
+
+
+class PolicyRecord(_Strict):
+    verdict: Literal["allow", "deny", "needs_approval"] | None = Field(
+        description="What the rulebook said; null if the policy check failed (see error)."
+    )
+    matched_rules: list[str] = Field(description="@id of the rules that decided.")
+    bundle_sha256: str = Field(pattern=HEX64, description="Hash of the rulebook (policy folder) in force.")
+    engine: str
+    engine_version: str
+    input_digest: str | None = Field(
+        description="HMAC-SHA256 (tenant key) of the exact facts the engine was given (ADR-011)."
+    )
+    findings: list[FindingRecord]
+    error: str | None = Field(description="Why the policy check failed; the call was denied (ADR-012).")
+
+
+class TaintRecord(_Strict):
+    tool: str = Field(description="The untrusted tool whose output first reached the session.")
+    entry_hash: str | None = Field(
+        pattern=HEX64,
+        description="The outcome entry that recorded that output; null if it couldn't be written.",
+    )
+
+
 class DecisionRecord(_Strict):
-    effect: Literal["allow", "deny"]
+    effect: Literal["allow", "deny"] = Field(description="What was enforced.")
     control: str | None = Field(description="Which control decided, e.g. 'verify-before-call'.")
     reason: str | None
+    policy: PolicyRecord | None = Field(
+        default=None, description="Set from 0.2 when a rulebook is configured and the call reached it."
+    )
 
 
 class OutcomeRecord(_Strict):
@@ -50,7 +85,7 @@ class OutcomeRecord(_Strict):
 
 
 class Entry(_Strict):
-    schema_version: Literal["0.1"]
+    schema_version: Literal["0.1", "0.2"]
     seq: int = Field(ge=1, description="Position in the run's chain, from 1, with no gaps.")
     ts: str = Field(description="When it was written, RFC 3339 UTC with milliseconds.")
     run_id: str = Field(description="The chain this entry belongs to (one proxy session).")
@@ -67,7 +102,9 @@ class Entry(_Strict):
     args_digest: str | None = Field(
         description="HMAC-SHA256 (tenant key) over the RFC 8785 form of the arguments (ADR-008)."
     )
-    session_taint: str | None = Field(description="Reserved for Phase 5.")
+    session_taint: TaintRecord | None = Field(
+        description="Set once the session has read output from an untrusted tool (ADR-011); null before."
+    )
     decision: DecisionRecord | None = Field(description="Set on request entries.")
     outcome: OutcomeRecord | None = Field(description="Set on outcome entries.")
     trace_id: str | None = Field(description="Reserved for Phase 7 (OpenTelemetry).")

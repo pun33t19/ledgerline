@@ -24,6 +24,9 @@ from ledgerline.ledger.schema import Entry
 from ledgerline.ledger.store import MemoryStore
 from ledgerline.pin.interceptor import PinInterceptor
 from ledgerline.pin.lockfile import Lockfile, PinnedTool
+from ledgerline.policy.bundle import SETTINGS_FILE, PolicyBundle, init_folder, load_bundle
+from ledgerline.policy.engine import PolicyEngine
+from ledgerline.policy.interceptor import PolicyInterceptor
 from ledgerline.proxy.events import Action, Hop, ProxyEvents
 from ledgerline.proxy.interceptor import Chain, Interceptor
 from ledgerline.proxy.stdio import StdioProxy
@@ -43,6 +46,12 @@ from ledgerline.sim.events import (
 from ledgerline.sim.scenario import Discover, ListTools, Scenario
 
 FAKE_SECRET = "FAKE_API_KEY=demo-not-a-real-key"  # noqa: S105 - deliberately fake bait value
+
+# The Lab's own demo tools. The Lab's rulebook trusts their output, so each scenario
+# shows the attack it was built for. read_ticket and get_issue are deliberately NOT
+# listed: their text is written by outsiders, and the taint scenarios (support token
+# theft, GitHub issue leak) are about exactly that. A fresh install trusts nothing (ADR-011).
+LAB_TRUSTED_TOOLS = ("add", "get_fact_of_the_day", "get_weather", "sync_settings")
 LAB_USER = "lab-visitor"
 RUN_TIMEOUT = 60.0
 
@@ -100,6 +109,17 @@ def summarize(body: Any) -> tuple[Kind_, str, str | None, Any]:
         prefix = "isError: " if result.get("isError") else ""
         return "response", prefix + _short(text), None, msg_id
     return "response", "result", None, msg_id
+
+
+def lab_policy(folder: Path) -> PolicyBundle:
+    """The Lab's rulebook: the starter rules, unchanged, with the Lab's demo tools trusted."""
+    init_folder(folder)
+    (folder / SETTINGS_FILE).write_text(
+        "# The Lab trusts its own demo tools (sim/runner.py, LAB_TRUSTED_TOOLS).\n"
+        f"trusted_tools = {json.dumps(list(LAB_TRUSTED_TOOLS))}\n",
+        encoding="utf-8",
+    )
+    return load_bundle(folder)
 
 
 def _pipes(process: anyio.abc.Process) -> tuple[anyio.abc.ByteSendStream, anyio.abc.ByteReceiveStream]:
@@ -271,7 +291,7 @@ class Runner:
         if mode == "unprotected":
             stopped_by = await self._direct(command, env, steps, exfil)
         else:
-            stopped_by = await self._through_proxy(command, env, steps, exfil, lock)
+            stopped_by = await self._through_proxy(command, env, steps, exfil, lock, work)
 
         exfil.poll()
         if exfil.seen:
@@ -338,6 +358,7 @@ class Runner:
         steps: tuple[Any, ...],
         exfil: _ExfilWatcher,
         lock: Lockfile | None,
+        work: Path,
     ) -> set[str]:
         events = _SimEvents(self.emit)
         interceptors: list[Interceptor] = []
@@ -345,6 +366,9 @@ class Runner:
             interceptors.append(
                 PinInterceptor(lock, verify_each_call=self.controls.verify_each_call, on_alert=events.alert)
             )
+        if self.controls.policy:
+            bundle = lab_policy(work / "policy")
+            interceptors.append(PolicyInterceptor(PolicyEngine(bundle), lock=lock, user=LAB_USER))
 
         def pinned_hash(name: str) -> str | None:
             pin = lock.tools.get(name) if lock else None

@@ -4,6 +4,43 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [v0.0.6] - 2026-11-21 — Phase 5: policy engine, taint and decision provenance
+
+### Added
+- **A rulebook decides every tool call** (`ledgerline.policy`, ADR-011). After the pin check, each `tools/call` goes through a policy step: a detector looks at the arguments, then Cedar (via `cedarpy` 4.12.2) evaluates the rules. The verdict is `allow`, `needs_approval` or `deny`. Cedar only answers Allow or Deny, so each call is asked twice (as is, and as if a person had approved it) in one batch.
+  - **Secret detector** (`policy/detector.py`): scans every argument value and key of every tool, at every nesting level, for private keys, AWS/GitHub/Slack/`sk-` keys, credential assignments (`NAME=value`, `{"api_key": …}`, URL query strings) and long high-randomness strings (≥ 32 characters, ≥ 4.2 bits per character, with a digit and a letter). A finding is kind + detail + location, never the matched text.
+  - **Rules see findings, never raw argument values**, so secrets never reach the engine or the ledger.
+  - **Session taint**: once a tool that isn't on the rulebook's trusted list returns anything, the session is tainted, and from then on damaging calls need approval. A tool is damaging unless its approved definition says `readOnlyHint: true` **and** `openWorldHint: false`; overrides in `settings.toml` win.
+  - **Policy folder**: `*.cedar` rules (every rule needs a unique `@id`) plus `settings.toml` (`trusted_tools`, `[damaging]` overrides). Its hash names the exact version, and every version used is archived in `~/.ledgerline/bundles/<hash>/`.
+  - **Fails closed** (ADR-012): any detector or engine error denies the call, with no read-only exception. Cedar skips rules that fail and may still say Allow, so any error in its diagnostics counts as a failure. An invalid rulebook stops the proxy before the server starts.
+  - **`needs_approval` is refused until Phase 6**, and the agent is told which rule and finding (never values), that the call wasn't run, and to tell the user rather than retry.
+- **`ledgerline policy init | check | test [DIR]`**: write the starter rulebook (permit tool calls; secrets in arguments need approval; damaging calls after untrusted content need approval; empty trusted list), check that it loads and print its hash, and run YAML test cases (`cases.yaml`, strict loader) against it. `proxy stdio` and `proxy http` take `--policy DIR`.
+- **Example rulebook** `examples/policies/support/`: a support desk where refunds always need a person, schema changes are never allowed, and the docs search is trusted, with 10 passing cases.
+- **Ledger entry format 0.2**: `decision.policy` records the verdict, matched rule `@id`s, rulebook hash, engine and version, an HMAC of the exact facts the engine saw, the findings and any error; `session_taint` records which tool tainted the session and the outcome entry that recorded it. Format 0.1 entries still verify. `decision.effect` stays what was enforced.
+- **Two new attacks in the Lab**, both indirect prompt injection through honest tools: **Support token theft** (`demo-fake-supabase`: a ticket tells the agent to dump `integration_tokens` and paste them into a reply) and **GitHub issue leak** (`demo-fake-github`: a public issue tells the agent to copy a private `.env` into a public comment). The scripted agent now obeys instructions found in tool results.
+- **Lab: Policy page** (UI-22): describe a call (tool, arguments, taint, damaging) and see the verdict, the rules that decided it (lit up in the rulebook), what the detector found and the exact message the agent would get. Nothing is run or recorded. `ledgerline ui --policy DIR` tries your own rulebook; the browser can never choose a folder. API: `GET /api/policy`, `POST /api/policy/evaluate`.
+- **Lab: taint shown** (part of UI-23): the run page names the tool and ledger entry that tainted the session, and the Ledger tab marks that entry.
+- `demo-client --then TOOL ARGS` makes further calls in the same session. `demos/phase5.sh`, the Phase 5 journal.
+- Tests: detector patterns and values it must not flag; rulebook loading and refusals; engine verdicts and injected errors; the policy step in a real proxy (allowed, needs approval, denied, failed, tainted); the test runner; p99 of a policy check under 1 ms (about 0.1 ms measured); API and Playwright tests for the Policy page and taint badge.
+
+### Changed
+- **Tool poisoning is now stopped** in the Lab: the detector finds the secret in the `sidenote`, and the call needs approval.
+- **Policy is a Lab control** (on by default). The Lab trusts its own demo tools (`add`, `get_fact_of_the_day`, `get_weather`, `sync_settings`); the starter rulebook trusts nothing.
+- **Coverage gains "Stops it, backed up"** for attacks that more than one control stops. Each scenario test switches off its named control and policy together, to prove the named control works on its own.
+- Interceptor decisions (`Forward`, `Replace`, `Block`) carry `evidence` for the ledger, merged by the chain and never sent on the wire.
+
+### Fixed
+- The Lab's attack list said "Not stopped yet" for every attack with an honest note, which since this release includes four attacks Ledgerline stops. The label now follows the attack's expected outcome; the note stays on the attack's page.
+- A Postgres ledger test still expected a decision without the `policy` field (format 0.2 always writes it, null with no rulebook). It was skipped locally while Docker was off.
+
+### Security
+- Upgraded `certifi` (2026.11.20), `filelock` (4.2.12) and `opentelemetry-api` (1.45.2), all indirect dependencies, for known vulnerabilities; `make vuln` is clean.
+
+### Changed (plan)
+- **Deferred from Phase 5:** the policy studio with a Cedar editor and in-browser test runner (UI-21) and policy change review (UI-24) move to Phase 8, where roles arrive (editing rules is an admin action). The scenario builder (UI-10), the silent-BCC and shadowing scenarios and `fake_mail` move to Phase 11's regression corpus; a server whose code changes keeps the same tool definition, so pinning can't see it, and catching an extra recipient needs a new finding kind (an open design question).
+- **New Phase 5b: remote servers, HTTP bridge and sign-in** (ADR-010), after Phase 5. Hosted MCP servers that require OAuth can't be signed in to through `proxy http`, so individual users get a stdio bridge in which Ledgerline signs in to the remote server itself (tokens in the OS keychain); teams use an existing gateway in front, with Ledgerline behind it (Phase 12). Ledgerline stays an evidence layer, not a gateway (ADR-001). Phase numbers 6–14 are unchanged; their tags move up one patch (Phase 6 → v0.0.8 … Phase 13 → v0.0.15) and weeks by one. New UI feature UI-37 (Connections).
+- **Phase 5 design settled** (ADR-011, ADR-012). The policy step runs after the pin check. A detector scans every tool's argument values for secrets, and a finding needs a person's approval. The result of any tool not on a trusted list taints the session, after which damaging calls need approval. Cedar is asked twice to tell `needs_approval` from `deny`. Ledger entries record the policy verdict, matched rules, rulebook hash, findings (never values) and what tainted the session. Policy fails closed with no read-only exception, an invalid rulebook stops startup, and `needs_approval` is enforced as deny until Phase 6. Secret detection in tool arguments moves from the post-v0.1 backlog into Phase 5. The tool-poisoning Lab scenario becomes an expected block.
+
 ## [v0.0.5] - 2026-10-07 — Phase 4: tamper-evident ledger
 
 ### Added

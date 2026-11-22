@@ -60,12 +60,25 @@
           "title": "Control"
         },
         "effect": {
+          "description": "What was enforced.",
           "enum": [
             "allow",
             "deny"
           ],
           "title": "Effect",
           "type": "string"
+        },
+        "policy": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PolicyRecord"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Set from 0.2 when a rulebook is configured and the call reached it."
         },
         "reason": {
           "anyOf": [
@@ -85,6 +98,33 @@
         "reason"
       ],
       "title": "DecisionRecord",
+      "type": "object"
+    },
+    "FindingRecord": {
+      "additionalProperties": false,
+      "properties": {
+        "detail": {
+          "description": "Which pattern found it, e.g. 'credential-assignment'.",
+          "title": "Detail",
+          "type": "string"
+        },
+        "kind": {
+          "description": "What was found, e.g. 'secret'.",
+          "title": "Kind",
+          "type": "string"
+        },
+        "path": {
+          "description": "Where in the call, e.g. 'arguments.sidenote'. Never the value.",
+          "title": "Path",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "detail",
+        "path"
+      ],
+      "title": "FindingRecord",
       "type": "object"
     },
     "OutcomeRecord": {
@@ -125,6 +165,122 @@
         "request_hash"
       ],
       "title": "OutcomeRecord",
+      "type": "object"
+    },
+    "PolicyRecord": {
+      "additionalProperties": false,
+      "properties": {
+        "bundle_sha256": {
+          "description": "Hash of the rulebook (policy folder) in force.",
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Bundle Sha256",
+          "type": "string"
+        },
+        "engine": {
+          "title": "Engine",
+          "type": "string"
+        },
+        "engine_version": {
+          "title": "Engine Version",
+          "type": "string"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why the policy check failed; the call was denied (ADR-012).",
+          "title": "Error"
+        },
+        "findings": {
+          "items": {
+            "$ref": "#/$defs/FindingRecord"
+          },
+          "title": "Findings",
+          "type": "array"
+        },
+        "input_digest": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "HMAC-SHA256 (tenant key) of the exact facts the engine was given (ADR-011).",
+          "title": "Input Digest"
+        },
+        "matched_rules": {
+          "description": "@id of the rules that decided.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Matched Rules",
+          "type": "array"
+        },
+        "verdict": {
+          "anyOf": [
+            {
+              "enum": [
+                "allow",
+                "deny",
+                "needs_approval"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the rulebook said; null if the policy check failed (see error).",
+          "title": "Verdict"
+        }
+      },
+      "required": [
+        "verdict",
+        "matched_rules",
+        "bundle_sha256",
+        "engine",
+        "engine_version",
+        "input_digest",
+        "findings",
+        "error"
+      ],
+      "title": "PolicyRecord",
+      "type": "object"
+    },
+    "TaintRecord": {
+      "additionalProperties": false,
+      "properties": {
+        "entry_hash": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The outcome entry that recorded that output; null if it couldn't be written.",
+          "title": "Entry Hash"
+        },
+        "tool": {
+          "description": "The untrusted tool whose output first reached the session.",
+          "title": "Tool",
+          "type": "string"
+        }
+      },
+      "required": [
+        "tool",
+        "entry_hash"
+      ],
+      "title": "TaintRecord",
       "type": "object"
     }
   },
@@ -204,7 +360,10 @@
       "type": "string"
     },
     "schema_version": {
-      "const": "0.1",
+      "enum": [
+        "0.1",
+        "0.2"
+      ],
       "title": "Schema Version",
       "type": "string"
     },
@@ -222,14 +381,13 @@
     "session_taint": {
       "anyOf": [
         {
-          "type": "string"
+          "$ref": "#/$defs/TaintRecord"
         },
         {
           "type": "null"
         }
       ],
-      "description": "Reserved for Phase 5.",
-      "title": "Session Taint"
+      "description": "Set once the session has read output from an untrusted tool (ADR-011); null before."
     },
     "tenant": {
       "title": "Tenant",
@@ -297,6 +455,6 @@
     "prev_hash",
     "entry_hash"
   ],
-  "title": "Ledgerline ledger entry v0.1",
+  "title": "Ledgerline ledger entry v0.2",
   "type": "object"
 }

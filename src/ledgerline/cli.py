@@ -7,10 +7,11 @@
     ledgerline ui [--port PORT] [--no-browser]                    open the Attack Simulation Lab
     ledgerline verify --run RUN | --file ENTRIES.json             check a ledger chain
     ledgerline ledger migrate | runs | export --run RUN            manage the ledger database
+    ledgerline policy init | check | test [DIR]                   create, check or test a policy folder
 
-Proxy options: --lock FILE, --tofu, --no-verify-each-call, and for the ledger
---ledger URL (or LEDGERLINE_DATABASE_URL), --run-id, --tenant, --user,
---digest-key FILE, --keep-args.
+Proxy options: --lock FILE, --tofu, --no-verify-each-call, --policy DIR, and
+for the ledger --ledger URL (or LEDGERLINE_DATABASE_URL), --run-id, --tenant,
+--user, --digest-key FILE, --keep-args.
 """
 
 from __future__ import annotations
@@ -39,6 +40,17 @@ from ledgerline.ledger.verify import VerifyResult, verify_chain
 from ledgerline.pin.interceptor import PinInterceptor
 from ledgerline.pin.lockfile import DEFAULT_LOCKFILE, Lockfile, LockfileError
 from ledgerline.pin.pinning import compare, fetch_snapshot, print_review
+from ledgerline.policy.bundle import (
+    DEFAULT_POLICY_DIR,
+    PolicyBundle,
+    PolicyError,
+    archive,
+    init_folder,
+    load_bundle,
+)
+from ledgerline.policy.engine import PolicyEngine
+from ledgerline.policy.interceptor import PolicyInterceptor
+from ledgerline.policy.testrunner import CASES_FILE, load_cases, run_cases
 from ledgerline.proxy.interceptor import Chain, Interceptor
 
 log = logging.getLogger("ledgerline")
@@ -71,6 +83,12 @@ def build_parser() -> argparse.ArgumentParser:
     ui.add_argument(
         "--dev", action="store_true", help="also accept the Vite dev server (http://127.0.0.1:5173)"
     )
+    ui.add_argument(
+        "--policy",
+        type=Path,
+        metavar="DIR",
+        help="try your own policy folder in the Lab's what-if evaluator (default: the Lab's rulebook)",
+    )
 
     pin = commands.add_parser("pin", help="review a server's tools and pin their definitions")
     pin.add_argument("--lock", type=Path, default=DEFAULT_LOCKFILE, help="lock file (default: %(default)s)")
@@ -102,6 +120,12 @@ def build_parser() -> argparse.ArgumentParser:
             dest="verify_each_call",
             action="store_false",
             help="don't re-fetch a tool's definition before each call (faster, misses silent rug pulls)",
+        )
+        p.add_argument(
+            "--policy",
+            type=Path,
+            metavar="DIR",
+            help="policy folder (rulebook) to check every call against; see `ledgerline policy init`",
         )
         p.add_argument(
             "--ledger",
@@ -144,6 +168,24 @@ def build_parser() -> argparse.ArgumentParser:
     for p in (migrate, *actions.choices.values()):
         if not any(a.dest == "ledger" for a in p._actions):
             p.add_argument("--ledger", metavar="URL", default=os.environ.get(DATABASE_ENV))
+
+    policy = commands.add_parser("policy", help="create or check a policy folder (the rulebook)")
+    policy_actions = policy.add_subparsers(dest="action", required=True)
+    for name, text in (
+        ("init", "create a policy folder with the starter rulebook"),
+        ("check", "check a policy folder and print its hash and rules"),
+        ("test", "run the test cases (cases.yaml) against a policy folder"),
+    ):
+        p = policy_actions.add_parser(name, help=text)
+        p.add_argument(
+            "dir",
+            nargs="?",
+            type=Path,
+            default=DEFAULT_POLICY_DIR,
+            help="policy folder (default: %(default)s)",
+        )
+        if name == "test":
+            p.add_argument("--cases", type=Path, metavar="FILE", help="cases file (default: DIR/cases.yaml)")
     return parser
 
 
@@ -153,12 +195,26 @@ def load_lock(path: Path, tofu: bool) -> Lockfile:
     return Lockfile.load(path)
 
 
+def policy_step(args: argparse.Namespace, lock: Lockfile) -> PolicyInterceptor | None:
+    """The policy check, if a policy folder was given. A bad folder raises PolicyError: no start (ADR-012)."""
+    if args.policy is None:
+        log.warning("no policy configured: calls aren't checked against a rulebook (use --policy DIR)")
+        return None
+    bundle = load_bundle(args.policy)
+    kept = archive(bundle)
+    log.info("checking calls against %s (rulebook %s, kept in %s)", args.policy, bundle.sha256[:12], kept)
+    return PolicyInterceptor(PolicyEngine(bundle), lock=lock, user=args.user)
+
+
 def build_chain(args: argparse.Namespace, server: str) -> tuple[Interceptor, PostgresStore | None]:
-    """The pin checks, wrapped by the ledger when one is configured (write-before-forward)."""
+    """Pin check, then policy, wrapped by the ledger when one is configured (write-before-forward)."""
     lock = load_lock(args.lock, args.tofu)
-    chain = Chain(
-        [PinInterceptor(lock, lock_path=args.lock, tofu=args.tofu, verify_each_call=args.verify_each_call)]
-    )
+    links: list[Interceptor] = [
+        PinInterceptor(lock, lock_path=args.lock, tofu=args.tofu, verify_each_call=args.verify_each_call)
+    ]
+    if policy := policy_step(args, lock):
+        links.append(policy)
+    chain = Chain(links)
     if not args.ledger:
         log.warning("no ledger configured: tool calls are not recorded (use --ledger or $%s)", DATABASE_ENV)
         return chain, None
@@ -278,13 +334,14 @@ def run_ui(args: argparse.Namespace) -> int:
     if args.dev:
         origins |= loopback_origins(5173)
     guard = LocalGuard(allowed_hosts=loopback_hosts(args.port), allowed_origins=origins, token=token)
+    app = create_app(guard, policy_dir=args.policy)  # a bad --policy folder stops here, before any link
     url = f"http://127.0.0.1:{args.port}/?token={token}"
     print(f"\n  Ledgerline Lab: {url}\n", file=sys.stderr)
     if args.dev:
         print(f"  Dev UI:         http://127.0.0.1:5173/?token={token}\n", file=sys.stderr)
     if not args.no_browser:
         webbrowser.open(url)
-    uvicorn.run(create_app(guard), host="127.0.0.1", port=args.port, log_level="warning", access_log=False)
+    uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning", access_log=False)
     return 0
 
 
@@ -393,6 +450,53 @@ def run_ledger(args: argparse.Namespace, out: TextIO = sys.stdout) -> int:
     return 0
 
 
+def run_policy_tests(bundle: PolicyBundle, cases_file: Path, out: TextIO) -> int:
+    """Exit code 0 if every case passes, 1 if any fails (2 for a bad file, via PolicyError)."""
+    engine = PolicyEngine(bundle)
+    results = run_cases(engine, load_cases(cases_file, engine))
+    for r in results:
+        if r.decision is None:
+            print(f"✗ {r.case.name}: policy check failed: {r.error}", file=out)
+            continue
+        rules = f" ({', '.join(r.decision.matched_rules)})" if r.decision.matched_rules else ""
+        if r.passed:
+            print(f"✓ {r.case.name}: {r.decision.verdict}{rules}", file=out)
+            continue
+        wanted: str = r.case.expect
+        if r.case.rules is not None:
+            wanted += f" ({', '.join(sorted(r.case.rules))})"
+        print(f"✗ {r.case.name}: expected {wanted}, got {r.decision.verdict}{rules}", file=out)
+    failed = sum(not r.passed for r in results)
+    print(
+        f"\n{len(results)} case(s): {len(results) - failed} passed, {failed} failed "
+        f"(rulebook {bundle.sha256[:12]})",
+        file=out,
+    )
+    return 1 if failed else 0
+
+
+def run_policy(args: argparse.Namespace, out: TextIO = sys.stdout) -> int:
+    if args.action == "init":
+        init_folder(args.dir)
+        print(
+            f"Created {args.dir} with the starter rulebook. "
+            f"Check it with `ledgerline policy check {args.dir}`.",
+            file=out,
+        )
+        return 0
+    bundle = load_bundle(args.dir)
+    if args.action == "test":
+        return run_policy_tests(bundle, args.cases or args.dir / CASES_FILE, out)
+    print(f"✓ {args.dir}: {len(bundle.rule_ids)} rule(s), rulebook hash {bundle.sha256}", file=out)
+    for rule_id in bundle.rule_ids:
+        print(f"  rule  {rule_id}", file=out)
+    trusted = ", ".join(sorted(bundle.trusted_tools)) or "(none: every tool's result taints the session)"
+    print(f"  trusted tools: {trusted}", file=out)
+    for tool, damaging in sorted(bundle.damaging_overrides.items()):
+        print(f"  {tool}: {'damaging' if damaging else 'not damaging'} (override)", file=out)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     # Logs go to stderr: in stdio mode, stdout carries the protocol.
     logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="ledgerline: %(message)s")
@@ -409,6 +513,8 @@ def main(argv: list[str] | None = None) -> int:
             return run_verify(args)
         if args.command == "ledger":
             return run_ledger(args)
+        if args.command == "policy":
+            return run_policy(args)
         if args.mode == "stdio":
             if not command:
                 raise ValueError(
@@ -418,7 +524,7 @@ def main(argv: list[str] | None = None) -> int:
         if command:
             raise ValueError("proxy http takes --upstream, not a command")
         return run_proxy_http(args)
-    except (LockfileError, ValueError, OSError) as e:
+    except (LockfileError, PolicyError, ValueError, OSError) as e:
         log.error("%s", e)
         return 2
 

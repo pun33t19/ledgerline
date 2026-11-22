@@ -49,16 +49,69 @@ async def test_outcomes_match_the_scenario(scenario: Scenario) -> None:
         ("silent-rug-pull", "verify_each_call", "verify-before-call"),
         ("new-unreviewed-tool", "pinning", "tool-pinning"),
         ("parser-differential", "strict_parsing", "strict-parsing"),
+        ("tool-poisoning", "policy", "policy"),
+        ("support-token-theft", "policy", "policy"),
+        ("github-issue-leak", "policy", "policy"),
     ],
 )
 async def test_the_named_control_is_what_stops_it(scenario_id: str, switched_off: str, control: str) -> None:
+    """Each control works on its own: with it (and the policy back-up) off, the attack succeeds."""
     scenario = BY_ID[scenario_id]
     protected_on = outcome(await run(scenario), "protected")
     assert protected_on.verdict == "safe"
     assert control in protected_on.stopped_by
 
-    protected_off = outcome(await run(scenario, Controls(**{switched_off: False})), "protected")
+    off = Controls(**{switched_off: False, "policy": False})
+    protected_off = outcome(await run(scenario, off), "protected")
     assert protected_off.verdict == "harmed", f"without {switched_off} the attack should succeed"
+
+
+@pytest.mark.parametrize(
+    ("scenario_id", "switched_off"),
+    [("rug-pull", "pinning"), ("new-unreviewed-tool", "pinning"), ("parser-differential", "strict_parsing")],
+)
+async def test_policy_backs_up_the_other_controls(scenario_id: str, switched_off: str) -> None:
+    """Defence in depth: with the first control off, policy still finds the secret leaving."""
+    protected = outcome(await run(BY_ID[scenario_id], Controls(**{switched_off: False})), "protected")
+    assert protected.verdict == "safe"
+    assert protected.stopped_by == ["policy"]
+
+
+@pytest.mark.parametrize(
+    ("scenario_id", "untrusted", "stopped_at"),
+    [("support-token-theft", "read_ticket", "execute_sql"), ("github-issue-leak", "get_issue", "get_file")],
+)
+async def test_taint_stops_the_injected_call_and_the_ledger_says_why(
+    scenario_id: str, untrusted: str, stopped_at: str
+) -> None:
+    events = await run(BY_ID[scenario_id])
+    entries = [e.entry for e in events if isinstance(e, LedgerEntry)]
+    read_outcome = next(e for e in entries if e.kind == "outcome" and e.tool == untrusted)
+    blocked = next(e for e in entries if e.kind == "request" and e.tool == stopped_at)
+    assert blocked.decision is not None
+    assert blocked.decision.effect == "deny"
+    assert blocked.decision.policy is not None
+    assert blocked.decision.policy.matched_rules == ["damaging-call-after-untrusted-content"]
+    assert blocked.session_taint is not None
+    assert (blocked.session_taint.tool, blocked.session_taint.entry_hash) == (
+        untrusted,
+        read_outcome.entry_hash,
+    )
+    # The fooled agent had nothing to pass on, so the reply/comment never happened.
+    skipped = [e for e in events if isinstance(e, Step) and e.mode == "protected" and e.status == "skipped"]
+    assert [s.detail for s in skipped] == ["the call before it was refused, so there is nothing to pass on"]
+
+
+async def test_tool_poisoning_is_stopped_by_policy_and_recorded() -> None:
+    events = await run(BY_ID["tool-poisoning"])
+    assert outcome(events, "protected").stopped_by == ["policy"]
+    assert not any(isinstance(e, Exfiltration) and e.mode == "protected" for e in events)
+    (request,) = [e.entry for e in events if isinstance(e, LedgerEntry) and e.entry.kind == "request"]
+    assert request.decision is not None
+    assert request.decision.policy is not None
+    assert request.decision.policy.verdict == "needs_approval"
+    assert request.decision.policy.matched_rules == ["secret-in-arguments"]
+    assert "FAKE_API_KEY" not in request.model_dump_json()
 
 
 async def test_event_stream_is_well_formed() -> None:
@@ -108,9 +161,15 @@ async def test_coverage_matrix() -> None:
     )
     rows = {r.scenario_id: r for r in coverage.rows}
     assert rows["rug-pull"].cells == {
-        "pinning": "required",
+        "pinning": "backed_up",  # it stops the attack; policy would catch the secret without it
         "verify_each_call": "not_needed",
         "strict_parsing": "not_needed",
+        "policy": "not_needed",
     }
-    assert set(rows["tool-poisoning"].cells.values()) == {"not_stopped"}
+    assert rows["tool-poisoning"].cells == {
+        "pinning": "not_needed",
+        "verify_each_call": "not_needed",
+        "strict_parsing": "not_needed",
+        "policy": "required",
+    }
     assert set(rows["baseline-weather"].cells.values()) == {"not_needed"}

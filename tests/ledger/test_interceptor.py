@@ -73,7 +73,7 @@ async def test_allowed_call_is_written_before_forwarding_then_its_outcome() -> N
     assert len(entries) == 1, "the request entry exists by the time the call may be forwarded"
     request = entries[0]
     assert request["kind"] == "request"
-    assert request["decision"] == {"effect": "allow", "control": None, "reason": None}
+    assert request["decision"] == {"effect": "allow", "control": None, "reason": None, "policy": None}
     assert request["actor"] == {
         "user": "alice",
         "agent": "test-host 1.0",
@@ -98,7 +98,12 @@ async def test_blocked_call_is_recorded_as_denied_with_its_control() -> None:
     decision = await li.on_request(call(), NoUpstream())
     assert isinstance(decision, Block)
     [entry] = await store.entries("run-1")
-    assert entry["decision"] == {"effect": "deny", "control": "verify-before-call", "reason": "tool_changed"}
+    assert entry["decision"] == {
+        "effect": "deny",
+        "control": "verify-before-call",
+        "reason": "tool_changed",
+        "policy": None,
+    }
 
 
 class CrashAfterCommit(MemoryStore):

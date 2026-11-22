@@ -12,7 +12,7 @@ test.describe("Attack Simulation Lab", () => {
   test("lists the attacks and removes the token from the address bar", async ({ page }) => {
     await page.goto(`/?token=${TOKEN}`);
     await expect(page.getByRole("heading", { name: /Watch an AI agent get compromised/ })).toBeVisible();
-    await expect(page.getByRole("row")).toHaveCount(7); // header + 6 attacks
+    await expect(page.getByRole("row")).toHaveCount(9); // header + 8 attacks
     expect(page.url()).not.toContain("token=");
   });
 
@@ -115,15 +115,70 @@ test.describe("Attack Simulation Lab", () => {
     await expect(page.getByText("Ledgerline hides it from the model.")).toBeVisible();
   });
 
-  test("tool poisoning states the honest limit", async ({ page }) => {
+  test("tool poisoning: stopped by policy, with the honest limit stated", async ({ page }) => {
     await page.goto(`/?token=${TOKEN}`);
-    await page
-      .getByRole("row", { name: /Tool poisoning/ })
-      .getByRole("button", { name: "Run" })
-      .click();
-    await expect(page.getByText(/Not stopped today/)).toBeVisible();
+    const row = page.getByRole("row", { name: /Tool poisoning/ });
+    // It has an honest note but is stopped, so the list must not say otherwise.
+    await expect(row.getByText("Safe")).toBeVisible();
+    await expect(row.getByText("Not stopped yet")).toHaveCount(0);
+    await row.getByRole("button", { name: "Run" }).click();
+    await expect(page.getByText(/Stopped by policy, not pinning/)).toBeVisible();
+    await expect(column(page, "Without Ledgerline").getByText("The attacker got the secret")).toBeVisible();
+    await expect(column(page, "With Ledgerline").getByText("Stopped before any harm")).toBeVisible();
+    await expect(column(page, "With Ledgerline").getByText("Stopped by Policy rules.")).toBeVisible();
+
+    // Switch policy off: nothing else catches this attack.
+    await page.getByRole("switch", { name: /Policy rules/ }).click();
+    await page.getByRole("button", { name: "Run with these controls" }).click();
     await expect(column(page, "With Ledgerline").getByText("The attacker got the secret")).toBeVisible();
   });
+});
+
+test("support token theft: the ticket taints the session and the query is refused", async ({ page }) => {
+  await page.goto(`/?token=${TOKEN}`);
+  await page
+    .getByRole("row", { name: /Token theft through a support ticket/ })
+    .getByRole("button", { name: "Run" })
+    .click();
+  await expect(column(page, "Without Ledgerline").getByText("The attacker got the secret")).toBeVisible();
+  await expect(column(page, "With Ledgerline").getByText("Stopped before any harm")).toBeVisible();
+  await expect(column(page, "With Ledgerline").getByText("Stopped by Policy rules.")).toBeVisible();
+
+  const replay = page.getByRole("region", { name: "Attack replay" });
+  await replay.getByRole("tab", { name: /With Ledgerline/ }).click();
+  await replay.getByRole("button", { name: /Ledgerline stops the call to execute_sql/ }).click();
+  await expect(replay.getByText(/read untrusted content/)).toBeVisible();
+
+  // The taint badge, and the entry that tainted the session in the ledger.
+  await expect(page.locator("p", { hasText: "Session tainted" })).toContainText(
+    "Session tainted by read_ticket at ledger entry",
+  );
+  await page.getByRole("tab", { name: "Ledger", exact: true }).click();
+  await expect(page.getByText("tainted the session")).toBeVisible();
+});
+
+test("policy: the what-if evaluator answers with the rule and the message", async ({ page }) => {
+  await page.goto(`/?token=${TOKEN}`);
+  await page.getByRole("link", { name: "Policy" }).click();
+  await expect(page.getByRole("heading", { name: "Try a call against the rulebook" })).toBeVisible();
+
+  // The example call (a secret in the arguments) is answered as soon as the page opens.
+  const decision = page.getByRole("region", { name: "Decision" });
+  await expect(decision.getByText("Needs a person's approval", { exact: true })).toBeVisible();
+  await expect(decision.getByText("in arguments.sidenote")).toBeVisible();
+  await expect(page.getByRole("listitem", { name: "secret-in-arguments" })).toContainText(
+    "Decided this call",
+  );
+
+  // Remove the secret: now it's allowed and the agent is told nothing.
+  await page.getByLabel("Arguments", { exact: true }).fill('{"a": 2, "b": 3}');
+  await page.getByRole("button", { name: "Check this call" }).click();
+  await expect(decision.getByText("Allowed", { exact: true })).toBeVisible();
+  await expect(decision.getByText(/the call goes through to the server unchanged/)).toBeVisible();
+
+  await page.getByLabel("Arguments", { exact: true }).fill("[1, 2]");
+  await page.getByRole("button", { name: "Check this call" }).click();
+  await expect(page.getByRole("alert")).toHaveText('Arguments must be a JSON object, like {"a": 2}.');
 });
 
 test("coverage: measures which control stops each attack", async ({ page }) => {
@@ -133,13 +188,11 @@ test("coverage: measures which control stops each attack", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Which control stops which attack" })).toBeVisible();
   const silent = page.getByRole("row", { name: /Silent rug pull/ });
   await expect(silent).toBeVisible({ timeout: 120_000 });
+  // Cells: without, with, then one per control: pinning, check before call, strict parsing, policy.
   await expect(silent.getByRole("cell").nth(3)).toHaveText("Stops it"); // Check before every call
   const parser = page.getByRole("row", { name: /Parser differential/ });
-  await expect(parser.getByRole("cell").last()).toHaveText("Stops it"); // Strict message parsing
-  await expect(
-    page
-      .getByRole("row", { name: /Tool poisoning/ })
-      .getByRole("cell")
-      .last(),
-  ).toHaveText("Not stopped yet");
+  await expect(parser.getByRole("cell").nth(4)).toHaveText("Stops it, backed up"); // Strict parsing; policy behind it
+  const poisoning = page.getByRole("row", { name: /Tool poisoning/ });
+  await expect(poisoning.getByRole("cell").nth(1)).toHaveText("Safe");
+  await expect(poisoning.getByRole("cell").last()).toHaveText("Stops it"); // Policy rules
 });

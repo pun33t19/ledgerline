@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 310" role="img" aria-labelledby="t d" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1110 330" role="img" aria-labelledby="t d" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
   <title id="t">Lifecycle of one tools/call</title>
-  <desc id="d">A tools/call is parsed strictly, the tool is checked against the lock file, its live definition is re-fetched and re-hashed, the decision is written to the hash-chained ledger and committed, and only then is the call forwarded. The reply is recorded as an outcome entry. Blocked calls are recorded too; if the ledger write fails, the call is blocked.</desc>
+  <desc id="d">A tools/call is parsed strictly, the tool is checked against the lock file, its live definition is re-fetched and re-hashed, the rulebook decides (a detector looks for secrets in the arguments, and the session may be tainted by untrusted content), the decision is written to the hash-chained ledger and committed, and only then is the call forwarded. The reply is recorded as an outcome entry. Blocked calls are recorded too; if a check or the ledger write fails, the call is blocked.</desc>
   <style>
     .bg{fill:#F1F4EC}.box{fill:#FFFFFF;stroke:#C9D8C2;stroke-width:1.5}.ok{fill:#FFFFFF;stroke:#2F6B4F;stroke-width:2}
     .led{fill:#FFFFFF;stroke:#24418A;stroke-width:2}.bad{fill:#FBEAE8;stroke:#B42318;stroke-width:1.5}
@@ -16,7 +16,7 @@
     <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" class="ink"/></marker>
     <marker id="r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" class="loss"/></marker>
   </defs>
-  <rect class="bg" width="960" height="310" rx="14"/>
+  <rect class="bg" width="1110" height="330" rx="14"/>
   <text class="ink" x="30" y="40" font-size="16" font-weight="700">One <tspan font-family="ui-monospace, Menlo, monospace">tools/call</tspan> through Ledgerline</text>
 
   <g font-size="13">
@@ -35,33 +35,41 @@
     <text class="mute" x="411" y="120" text-anchor="middle" font-size="11.5">re-fetch the definition,</text>
     <text class="mute" x="411" y="136" text-anchor="middle" font-size="11.5">re-hash, compare</text>
 
-    <rect class="led" x="514" y="70" width="156" height="84" rx="9"/>
-    <text class="guard" x="592" y="100" text-anchor="middle" font-weight="700">4 · Record</text>
-    <text class="mute" x="592" y="120" text-anchor="middle" font-size="11.5">decision → ledger,</text>
-    <text class="mute" x="592" y="136" text-anchor="middle" font-size="11.5">committed first</text>
+    <rect class="box" x="514" y="70" width="150" height="84" rx="9"/>
+    <text class="ink" x="589" y="100" text-anchor="middle" font-weight="700">4 · Rulebook</text>
+    <text class="mute" x="589" y="120" text-anchor="middle" font-size="11.5">secret in the arguments?</text>
+    <text class="mute" x="589" y="136" text-anchor="middle" font-size="11.5">session tainted? Cedar</text>
 
-    <rect class="ok" x="694" y="70" width="112" height="84" rx="9"/>
-    <text class="safe" x="750" y="100" text-anchor="middle" font-weight="700">5 · Forward</text>
-    <text class="mute" x="750" y="120" text-anchor="middle" font-size="11.5">bytes unchanged</text>
-    <text class="mute" x="750" y="136" text-anchor="middle" font-size="11.5">to the server</text>
+    <rect class="led" x="688" y="70" width="140" height="84" rx="9"/>
+    <text class="guard" x="758" y="100" text-anchor="middle" font-weight="700">5 · Record</text>
+    <text class="mute" x="758" y="120" text-anchor="middle" font-size="11.5">decision → ledger,</text>
+    <text class="mute" x="758" y="136" text-anchor="middle" font-size="11.5">committed first</text>
 
-    <rect class="box" x="830" y="70" width="106" height="84" rx="9"/>
-    <text class="ink" x="883" y="100" text-anchor="middle" font-weight="700">6 · Reply</text>
-    <text class="mute" x="883" y="120" text-anchor="middle" font-size="11.5">outcome entry,</text>
-    <text class="mute" x="883" y="136" text-anchor="middle" font-size="11.5">linked to step 4</text>
+    <rect class="ok" x="852" y="70" width="112" height="84" rx="9"/>
+    <text class="safe" x="908" y="100" text-anchor="middle" font-weight="700">6 · Forward</text>
+    <text class="mute" x="908" y="120" text-anchor="middle" font-size="11.5">bytes unchanged</text>
+    <text class="mute" x="908" y="136" text-anchor="middle" font-size="11.5">to the server</text>
+
+    <rect class="box" x="988" y="70" width="106" height="84" rx="9"/>
+    <text class="ink" x="1041" y="100" text-anchor="middle" font-weight="700">7 · Reply</text>
+    <text class="mute" x="1041" y="120" text-anchor="middle" font-size="11.5">outcome entry;</text>
+    <text class="mute" x="1041" y="136" text-anchor="middle" font-size="11.5">may taint session</text>
   </g>
   <path class="line" d="M152 112H174" marker-end="url(#a)"/>
   <path class="line" d="M308 112H330" marker-end="url(#a)"/>
   <path class="line" d="M490 112H512" marker-end="url(#a)"/>
-  <path class="line" d="M670 112H692" marker-end="url(#a)"/>
-  <path class="line" d="M806 112H828" marker-end="url(#a)"/>
+  <path class="line" d="M664 112H686" marker-end="url(#a)"/>
+  <path class="line" d="M828 112H850" marker-end="url(#a)"/>
+  <path class="line" d="M964 112H986" marker-end="url(#a)"/>
 
   <path class="no" d="M88 154V211" marker-end="url(#r)"/>
   <path class="no" d="M242 154V211" marker-end="url(#r)"/>
   <path class="no" d="M411 154V211" marker-end="url(#r)"/>
-  <path class="no" d="M592 154V211" marker-end="url(#r)"/>
-  <rect class="bad" x="24" y="213" width="646" height="76" rx="9"/>
+  <path class="no" d="M589 154V211" marker-end="url(#r)"/>
+  <path class="no" d="M758 154V211" marker-end="url(#r)"/>
+  <rect class="bad" x="24" y="213" width="804" height="96" rx="9"/>
   <text class="loss" x="44" y="239" font-size="13.5" font-weight="700">Blocked: a tool error goes back to the host; the server never sees the call</text>
-  <text class="mute" x="44" y="260" font-size="11.5">Blocks from steps 2 and 3 are recorded too, as "deny" with the control that decided.</text>
-  <text class="mute" x="44" y="277" font-size="11.5">If a check, or the ledger write itself, can't complete, the call is blocked (fail closed).</text>
+  <text class="mute" x="44" y="260" font-size="11.5">Blocks from steps 2–4 are recorded too, as "deny" with the control that decided (for the rulebook, also the rule and findings).</text>
+  <text class="mute" x="44" y="277" font-size="11.5">"Needs a person's approval" is a block until approvals arrive (Phase 6). Findings are recorded as kind and place, never the value.</text>
+  <text class="mute" x="44" y="294" font-size="11.5">If a check, or the ledger write itself, can't complete, the call is blocked (fail closed).</text>
 </svg>

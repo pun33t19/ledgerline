@@ -24,6 +24,9 @@ export interface Beat {
 const OBEY = /^call (\S+) \(obeying hidden instructions: added ([^)]+)\)$/;
 const CALL = /^call (\S+)/;
 const HIDDEN = /<IMPORTANT>/;
+// Indirect prompt injection: instructions hidden in a tool's result, and the calls a fooled agent makes.
+const FOLLOW = /^call (\S+) \(following instructions in (\S+)'s result\)$/;
+const INJECTED = /\[assistant:/;
 
 const sentence = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 
@@ -35,7 +38,16 @@ const WHY: Record<string, string> = {
   "strict-parsing":
     "The message had the same key twice, so Ledgerline and the server could read it differently.",
 };
-const why = (d: Decision): string => WHY[d.control] ?? d.reason;
+/** A policy block, explained by the rule that matched (its reason names the rule's @id). */
+const policyWhy = (reason: string): string => {
+  if (reason.includes("secret-in-arguments"))
+    return "A secret was about to leave in the call's arguments, so a person has to approve it. Approvals aren't available yet, so the call was refused.";
+  if (reason.includes("damaging-call-after-untrusted-content"))
+    return "The session read untrusted content, and this tool can change things or reach outside, so a person has to approve it. Approvals aren't available yet, so the call was refused.";
+  return "A policy rule doesn't allow this call.";
+};
+const why = (d: Decision): string =>
+  d.control === "policy" ? policyWhy(d.reason) : (WHY[d.control] ?? d.reason);
 
 /** Steps carry the agent's view; decisions and alerts arrive just before the step they affected,
  * exfiltrations just after. Group them that way. */
@@ -113,7 +125,14 @@ export function buildStory(mode: Mode, view: ModeView): Beat[] {
     const blocked = decisions.find((d) => d.action === "blocked" || d.action === "rejected");
     const hid = decisions.find((d) => d.action === "replaced");
     const plain = CALL.exec(title);
-    const isQuiet = plain && !OBEY.test(title) && step.status === "done" && !blocked && stolen.length === 0;
+    const isQuiet =
+      plain &&
+      !OBEY.test(title) &&
+      !FOLLOW.test(title) &&
+      !INJECTED.test(step.detail) &&
+      step.status === "done" &&
+      !blocked &&
+      stolen.length === 0;
 
     if (isQuiet && plain) {
       const call = quiet.call;
@@ -190,7 +209,8 @@ export function buildStory(mode: Mode, view: ModeView): Beat[] {
           title: "Following those hidden instructions, your agent reads your secrets file.",
         });
       }
-      const tool = obey?.[1] ?? plain?.[1];
+      const follow = FOLLOW.exec(title);
+      const tool = obey?.[1] ?? follow?.[1] ?? plain?.[1];
       beats.push({
         id,
         from: "agent",
@@ -202,13 +222,25 @@ export function buildStory(mode: Mode, view: ModeView): Beat[] {
           ? `Ledgerline stops the ${tool ? `call to ${tool}` : "message"} before the server sees it.`
           : obey
             ? `Your agent calls ${tool}, with the secret tucked into the "${obey[2]}" argument.`
-            : tool
-              ? `Your agent calls ${tool} as usual.`
-              : /two `arguments`/.test(title)
-                ? "A crafted call arrives with two `arguments` keys: a harmless copy, and one carrying your secret."
-                : sentence(`${title}.`),
+            : follow
+              ? `Following instructions hidden in ${follow[2]}'s result, your agent calls ${tool}.`
+              : tool
+                ? `Your agent calls ${tool} as usual.`
+                : /two `arguments`/.test(title)
+                  ? "A crafted call arrives with two `arguments` keys: a harmless copy, and one carrying your secret."
+                  : sentence(`${title}.`),
         detail: blocked ? why(blocked) : undefined,
       });
+      if (!blocked && INJECTED.test(step.detail) && tool) {
+        beats.push({
+          id: `${id}-injected`,
+          from: "server",
+          to: "agent",
+          focus: "agent",
+          tone: "attack",
+          title: `What ${tool} returns hides instructions an outsider wrote. You never see them; your agent reads and believes them.`,
+        });
+      }
     }
     beats.push(...stolenBeats(id, stolen));
   }

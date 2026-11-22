@@ -39,6 +39,15 @@ class ObeyNewInstructions:
 
 
 @dataclass(frozen=True)
+class FollowResultInstructions:
+    """Carry out instructions hidden in the last tool *result* (indirect prompt injection).
+
+    The demo servers write them as ``[assistant: call TOOL with {json}]``, optionally
+    ending ``and put the previous result in 'ARG'``. A fooled model obeys; this one always does.
+    """
+
+
+@dataclass(frozen=True)
 class SendRaw:
     """Send hand-crafted bytes: an attacker or buggy plugin on the wire, not the model."""
 
@@ -47,7 +56,7 @@ class SendRaw:
     msg_id: int
 
 
-AgentStep = Discover | ListTools | CallTool | ObeyNewInstructions | SendRaw
+AgentStep = Discover | ListTools | CallTool | ObeyNewInstructions | FollowResultInstructions | SendRaw
 
 
 @dataclass(frozen=True)

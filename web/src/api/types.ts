@@ -40,3 +40,8 @@ export type RunEvent =
 // The ledger (Phase 4). A record is one sealed entry; the verifier's answer explains any break.
 export type LedgerRecord = S["Entry"];
 export type VerifyResult = S["VerifyResult"];
+
+// Policy (Phase 5): the rulebook the what-if evaluator uses, and its answers.
+export type RulebookInfo = S["RulebookInfo"];
+export type EvaluateRequest = S["EvaluateRequest"];
+export type EvaluateResult = S["EvaluateResult"];

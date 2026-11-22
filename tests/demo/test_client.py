@@ -68,12 +68,35 @@ async def test_stdio(tmp_path: Path) -> None:
     assert "Call 1 → Current weather in Pune, IN: | Temperature: 29°C" in out.getvalue()
 
 
+async def test_then_calls_in_the_same_session() -> None:
+    out = io.StringIO()
+    opts = Options(
+        call="read_ticket",
+        args='{"ticket_id": 4211}',
+        then=[
+            ("execute_sql", '{"query": "select 1"}'),
+            ("reply_ticket", '{"ticket_id": 4211, "body": "Hi"}'),
+        ],
+        no_relist=True,
+        command=[str(BIN / "demo-fake-supabase")],
+    )
+    await run(opts, out)
+    text = out.getvalue()
+    assert "Call 1 → Ticket #4211" in text
+    assert "Then execute_sql → 0 rows" in text
+    assert "Then reply_ticket → Reply sent to ticket #4211." in text
+
+
 @pytest.mark.parametrize(
     ("opts", "message"),
     [
         pytest.param(Options(), "give a server command", id="no-target"),
         pytest.param(Options(http="http://x", command=["x"]), "not both", id="both-targets"),
         pytest.param(Options(http="http://x", args="[1]"), "JSON object", id="args-not-object"),
+        pytest.param(
+            Options(http="http://x", call="a", then=[("b", "[1]")]), "--then ARGS", id="then-not-object"
+        ),
+        pytest.param(Options(http="http://x", then=[("b", "{}")]), "needs a --call", id="then-without-call"),
     ],
 )
 async def test_rejects_bad_options(opts: Options, message: str) -> None:
@@ -86,3 +109,10 @@ def test_parse_args_splits_server_command() -> None:
     assert opts.call == "add"
     assert opts.repeat == 2
     assert opts.command == ["demo-rugpull", "--after", "1"]
+    assert opts.then == []
+
+
+def test_parse_args_collects_then_calls() -> None:
+    opts = parse_args(["--call", "a", "--then", "b", "{}", "--then", "c", '{"x": 1}', "--", "srv"])
+    assert opts.then == [("b", "{}"), ("c", '{"x": 1}')]
+    assert opts.command == ["srv"]

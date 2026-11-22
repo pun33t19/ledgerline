@@ -19,6 +19,7 @@ class Controls(BaseModel):
     pinning: bool = True
     verify_each_call: bool = True
     strict_parsing: bool = True
+    policy: bool = True
 
 
 class ToolDef(BaseModel):

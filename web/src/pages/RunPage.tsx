@@ -10,11 +10,13 @@ import { Inspector } from "../components/Inspector";
 import { LedgerChain } from "../components/LedgerChain";
 import { LedgerEntries } from "../components/LedgerEntries";
 import { Tags } from "../components/Tags";
+import { TaintBadge } from "../components/TaintBadge";
 import { ToolLens } from "../components/ToolLens";
 import { Verdict } from "../components/Verdict";
 import { ALL_ON } from "../lib/controls";
 import { type Entry, latestMenu, type ModeView } from "../lib/runState";
 import { buildStory } from "../lib/story";
+import { sessionTaint } from "../lib/taint";
 import { Problem } from "./Problem";
 
 const COLUMN_TITLE: Record<Mode, string> = {
@@ -200,6 +202,7 @@ export function RunPage() {
                 </h2>
                 <div className="mt-3">
                   <Verdict view={view.modes[mode]} running={running} />
+                  {mode === "protected" && <TaintBadge taint={sessionTaint(view.ledger)} />}
                 </div>
                 <div className="mt-4">
                   <LedgerEntries

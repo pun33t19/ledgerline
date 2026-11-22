@@ -3,6 +3,7 @@ import { Layout } from "./components/Layout";
 import { CoveragePage } from "./pages/CoveragePage";
 import { LabPage } from "./pages/LabPage";
 import { NotFound } from "./pages/NotFound";
+import { PolicyPage } from "./pages/PolicyPage";
 import { RunPage } from "./pages/RunPage";
 
 export function App() {
@@ -12,6 +13,7 @@ export function App() {
         <Route index element={<LabPage />} />
         <Route path="runs/:runId" element={<RunPage />} />
         <Route path="coverage" element={<CoveragePage />} />
+        <Route path="policy" element={<PolicyPage />} />
         <Route path="*" element={<NotFound />} />
       </Route>
     </Routes>

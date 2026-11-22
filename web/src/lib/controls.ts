@@ -25,9 +25,21 @@ export const CONTROLS: { key: ControlKey; id: string; name: string; explain: str
     explain:
       "Rejects ambiguous messages, such as JSON with the same key twice, that Ledgerline and the server could read differently.",
   },
+  {
+    key: "policy",
+    id: "policy",
+    name: "Policy rules",
+    explain:
+      "Checks each call against your rulebook. A secret in the arguments, or a damaging call after the session read untrusted content, needs a person's approval, and until approvals arrive the call is refused.",
+  },
 ];
 
 export const controlName = (id: string): string =>
   CONTROLS.find((c) => c.id === id || c.key === id)?.name ?? id;
 
-export const ALL_ON: Controls = { pinning: true, verify_each_call: true, strict_parsing: true };
+export const ALL_ON: Controls = {
+  pinning: true,
+  verify_each_call: true,
+  strict_parsing: true,
+  policy: true,
+};

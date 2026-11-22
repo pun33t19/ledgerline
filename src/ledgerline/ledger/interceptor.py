@@ -23,26 +23,18 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
-from ledgerline.jsonrpc import JSON, Id, Message, tool_error_result
+from ledgerline.jsonrpc import JSON, Id, Message, client_name, tool_error_result
 from ledgerline.ledger.digest import Digester
 from ledgerline.ledger.schema import SCHEMA_VERSION
 from ledgerline.ledger.store import LedgerStore
-from ledgerline.proxy.events import CONTROL_LEDGER
+from ledgerline.proxy.events import CONTROL_LEDGER, CONTROL_POLICY, TAINT
 from ledgerline.proxy.interceptor import Block, Decision, Direction, Interceptor, Replace, Upstream
 
 log = logging.getLogger("ledgerline.ledger")
 
-CLIENT_INFO = "io.modelcontextprotocol/clientInfo"
-
 
 def now() -> str:
     return datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
-
-
-def _client_name(info: object) -> str | None:
-    if not isinstance(info, dict) or not info.get("name"):
-        return None
-    return f"{info['name']} {info.get('version', '')}".strip()
 
 
 class LedgerInterceptor(Interceptor):
@@ -71,6 +63,9 @@ class LedgerInterceptor(Interceptor):
         self.keep_args = keep_args
         self.on_entry = on_entry
         self.agent: str | None = None  # learned from the client's clientInfo
+        # Set once the policy step says a result tainted the session: which tool, and the
+        # outcome entry that recorded that result. Stamped on every later entry.
+        self.taint: JSON | None = None
         self._pending: dict[Id, tuple[str, str | None]] = {}  # request id → (request entry hash, tool)
 
     # --- the entry ------------------------------------------------------------
@@ -90,18 +85,23 @@ class LedgerInterceptor(Interceptor):
             "tool": tool,
             "tool_def_sha256": self.tool_hash(tool) if tool else None,
             "args_digest": None,
-            "session_taint": None,
+            "session_taint": dict(self.taint) if self.taint else None,
             "decision": None,
             "outcome": None,
             "trace_id": None,
         }
 
+    def _policy(self, evidence: Any) -> JSON | None:
+        """The policy step's evidence as a ledger record: the facts become an HMAC, never stored."""
+        if not isinstance(evidence, dict):
+            return None
+        record = {k: v for k, v in evidence.items() if k != "facts"}
+        facts = evidence.get("facts")
+        record["input_digest"] = self.digester.digest(facts) if facts is not None else None
+        return record
+
     def _learn_agent(self, request: Message) -> None:
-        meta = request.params.get("_meta")
-        info = meta.get(CLIENT_INFO) if isinstance(meta, dict) else None
-        if info is None and request.method == "initialize":  # older clients announce themselves once
-            info = request.params.get("clientInfo")
-        if name := _client_name(info):
+        if name := client_name(request):
             self.agent = name
 
     # --- hooks ----------------------------------------------------------------
@@ -121,7 +121,12 @@ class LedgerInterceptor(Interceptor):
         control = reason = None
         if isinstance(decision, Block | Replace):
             control, reason = decision.control or None, decision.reason or None
-        fields["decision"] = {"effect": "deny" if blocked else "allow", "control": control, "reason": reason}
+        fields["decision"] = {
+            "effect": "deny" if blocked else "allow",
+            "control": control,
+            "reason": reason,
+            "policy": self._policy(decision.evidence.get(CONTROL_POLICY)),
+        }
         try:
             entry = await self.store.append(
                 fields, args=args if self.keep_args and args is not None else None
@@ -171,12 +176,16 @@ class LedgerInterceptor(Interceptor):
             "result_digest": self.digester.digest(error if error is not None else result),
             "request_hash": request_hash,
         }
+        entry: JSON | None = None
         try:
             entry = await self.store.append(fields)
         except Exception as e:
             log.error("the call to %r ran, but its outcome could not be written to the ledger: %s", tool, e)
         else:
             self.on_entry(entry)
+        taint = decision.evidence.get(TAINT)
+        if self.taint is None and isinstance(taint, dict):
+            self.taint = {"tool": taint.get("tool"), "entry_hash": entry["entry_hash"] if entry else None}
         return decision
 
     def observe(self, direction: Direction, message: Message) -> None:

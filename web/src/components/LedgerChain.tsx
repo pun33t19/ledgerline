@@ -3,6 +3,7 @@ import { useVerifyLedger } from "../api/queries";
 import type { LedgerRecord, VerifyResult } from "../api/types";
 import { controlName } from "../lib/controls";
 import { usePrefersReducedMotion } from "../lib/motion";
+import { sessionTaint } from "../lib/taint";
 
 // The protected side's ledger as a chain you can verify, and tamper with to watch verification fail.
 
@@ -78,6 +79,7 @@ interface Props {
 
 export function LedgerChain({ entries, running }: Props) {
   const verify = useVerifyLedger();
+  const tainter = sessionTaint(entries)?.entryHash ?? null;
   const reduced = usePrefersReducedMotion();
   const [working, setWorking] = useState<Row[] | null>(null); // a tampered copy, or null for the real ledger
   const [edited, setEdited] = useState<Set<number>>(new Set());
@@ -271,6 +273,9 @@ export function LedgerChain({ entries, running }: Props) {
                   <span className="font-medium">{title}</span>
                   <span className={`text-sm ${tone}`}>{detail}</span>
                   {isEdited && <span className="text-sm text-guard">edited by you</span>}
+                  {tainter !== null && row.entry_hash === tainter && (
+                    <span className="text-sm text-guard">tainted the session</span>
+                  )}
                   <span className={`ml-auto text-sm ${STATUS_TONE[status]}`}>{STATUS_TEXT[status]}</span>
                 </div>
                 <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 font-mono text-xs text-ink-muted">

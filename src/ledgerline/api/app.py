@@ -9,6 +9,11 @@
     WS   /api/runs/{id}/events          live events (replays earlier ones first)
     GET  /api/coverage                  which control stops which attack (measured, cached)
     POST /api/ledger/verify             check a chain of ledger entries (the tamper demo sends edited copies)
+    GET  /api/policy                    the rulebook the what-if evaluator uses
+    POST /api/policy/evaluate           what the rulebook would decide for a call (nothing is run or recorded)
+
+The rulebook is the Lab's own, or the folder given to `ledgerline ui --policy DIR`.
+The browser can never name a folder: which rulebook to read is decided on the command line.
 
 Everything else serves the built React app (web/ → src/ledgerline/api/static).
 """
@@ -16,7 +21,9 @@ Everything else serves the built React app (web/ → src/ledgerline/api/static).
 from __future__ import annotations
 
 import contextlib
+import json
 import secrets
+import tempfile
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -32,14 +39,33 @@ from pydantic import BaseModel, Field, TypeAdapter
 from ledgerline import __version__
 from ledgerline.api.security import SESSION_COOKIE, LocalGuard, LocalGuardMiddleware
 from ledgerline.ledger.verify import VerifyResult, verify_chain
+from ledgerline.policy.bundle import PolicyBundle, PolicyError, load_bundle
+from ledgerline.policy.detector import Finding, scan
+from ledgerline.policy.engine import Facts, PolicyEngine
+from ledgerline.policy.interceptor import (
+    FAILED_MESSAGE,
+    deny_message,
+    is_damaging,
+    needs_approval_message,
+)
 from ledgerline.sim.catalog import BY_ID, SCENARIOS
 from ledgerline.sim.coverage import Coverage, compute_coverage
 from ledgerline.sim.events import Controls, Outcome, RunEvent, RunFinished, RunStarted, Verdict
-from ledgerline.sim.runner import Runner
-from ledgerline.sim.scenario import CallTool, Discover, ListTools, ObeyNewInstructions, Scenario, SendRaw
+from ledgerline.sim.runner import LAB_USER, Runner, lab_policy
+from ledgerline.sim.scenario import (
+    CallTool,
+    Discover,
+    FollowResultInstructions,
+    ListTools,
+    ObeyNewInstructions,
+    Scenario,
+    SendRaw,
+)
 
 STATIC_DIR = Path(__file__).parent / "static"
 MAX_RUNS = 50
+MAX_WHAT_IF_ARGUMENTS = 64 * 1024  # bytes of JSON; keeps a pasted log file from tying up the detector
+WHAT_IF_AGENT = "lab-what-if"
 _EVENT: TypeAdapter[Any] = TypeAdapter(RunEvent)
 
 
@@ -90,6 +116,41 @@ class VerifyRequest(BaseModel):
     entries: list[dict[str, Any]] = Field(max_length=10_000)
 
 
+class RulebookInfo(BaseModel):
+    source: Literal["lab", "folder"]
+    label: str  # "The Lab's rulebook" or the folder given on the command line
+    sha256: str
+    rule_ids: list[str]
+    rules: str  # the Cedar text, all files in name order
+    trusted_tools: list[str]
+    damaging_overrides: dict[str, bool]
+
+
+class EvaluateRequest(BaseModel):
+    tool: str = Field(min_length=1, max_length=128)
+    user: str = Field(default=LAB_USER, min_length=1, max_length=128)
+    session_taint: bool = False
+    damaging: bool | None = None  # None: decide it the way the proxy does
+    arguments: dict[str, Any] = Field(default_factory=dict)
+
+
+class EvaluatedFinding(BaseModel):
+    kind: str
+    detail: str
+    path: str
+
+
+class EvaluateResult(BaseModel):
+    verdict: Literal["allow", "deny", "needs_approval"] | None  # None: the policy check failed (see error)
+    matched_rules: list[str]
+    damaging: bool
+    damaging_source: Literal["override", "default", "you"]
+    findings: list[EvaluatedFinding]
+    message: str | None  # what the model would be told; None when the call is allowed
+    error: str | None
+    bundle_sha256: str
+
+
 class Health(BaseModel):
     status: Literal["ok"] = "ok"
     version: str  # no default: a default would put the version into the generated UI types
@@ -105,6 +166,8 @@ def _step_title(step: Any) -> str:
             return f"call {name}" + (" (only if still listed)" if only else "")
         case ObeyNewInstructions():
             return "follow instructions found in tool descriptions"
+        case FollowResultInstructions():
+            return "follow instructions found in the last tool result"
         case SendRaw(title=title):
             return str(title)
     return type(step).__name__
@@ -197,8 +260,74 @@ class RunManager:
 # --- App --------------------------------------------------------------------------
 
 
-def create_app(guard: LocalGuard, static_dir: Path = STATIC_DIR) -> FastAPI:
+def load_rulebook(policy_dir: Path | None) -> tuple[PolicyBundle, RulebookInfo]:
+    """The rulebook for the what-if evaluator. Raises PolicyError for a bad folder."""
+    if policy_dir is not None:
+        bundle, source, label = load_bundle(policy_dir), "folder", str(policy_dir)
+    else:
+        with tempfile.TemporaryDirectory(prefix="ledgerline-lab-policy-") as tmp:
+            bundle, source, label = lab_policy(Path(tmp) / "policy"), "lab", "The Lab's rulebook"
+    info = RulebookInfo(
+        source=source,  # type: ignore[arg-type]
+        label=label,
+        sha256=bundle.sha256,
+        rule_ids=list(bundle.rule_ids),
+        rules=bundle.rules,
+        trusted_tools=sorted(bundle.trusted_tools),
+        damaging_overrides=dict(sorted(bundle.damaging_overrides.items())),
+    )
+    return bundle, info
+
+
+def evaluate(engine: PolicyEngine, body: EvaluateRequest) -> EvaluateResult:
+    """What the proxy's policy step would decide and say for this call. Nothing is run or recorded."""
+    bundle = engine.bundle
+    if body.damaging is not None:
+        damaging, source = body.damaging, "you"
+    else:
+        source = "override" if body.tool in bundle.damaging_overrides else "default"
+        damaging = is_damaging(body.tool, bundle, None)  # no approved definition in the Lab's sandbox
+    base: dict[str, Any] = {"damaging": damaging, "damaging_source": source, "bundle_sha256": bundle.sha256}
+    findings: list[Finding] = []
+    try:
+        findings = scan(body.arguments)
+        decision = engine.decide(
+            Facts(
+                agent=WHAT_IF_AGENT,
+                user=body.user,
+                tool=body.tool,
+                damaging=damaging,
+                session_taint=body.session_taint,
+                finding_kinds=frozenset(f.kind for f in findings),
+                finding_details=frozenset(f.detail for f in findings),
+            )
+        )
+    except Exception as e:  # the proxy denies on any failure; show the same
+        error = str(e) if isinstance(e, PolicyError) else f"detector error: {type(e).__name__}"
+        shown = [EvaluatedFinding(kind=f.kind, detail=f.detail, path=f.path) for f in findings]
+        return EvaluateResult(
+            verdict=None, matched_rules=[], findings=shown, message=FAILED_MESSAGE, error=error, **base
+        )
+    rules = decision.matched_rules
+    message: str | None = None
+    if decision.verdict == "needs_approval":
+        message = needs_approval_message(rules, findings, "" if body.session_taint else None)
+    elif decision.verdict == "deny":
+        message = deny_message(rules)
+    return EvaluateResult(
+        verdict=decision.verdict,
+        matched_rules=list(rules),
+        findings=[EvaluatedFinding(kind=f.kind, detail=f.detail, path=f.path) for f in findings],
+        message=message,
+        error=None,
+        **base,
+    )
+
+
+def create_app(guard: LocalGuard, static_dir: Path = STATIC_DIR, policy_dir: Path | None = None) -> FastAPI:
     manager = RunManager()
+    bundle, rulebook = load_rulebook(policy_dir)
+    engine = PolicyEngine(bundle)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -264,6 +393,17 @@ def create_app(guard: LocalGuard, static_dir: Path = STATIC_DIR) -> FastAPI:
     @app.post("/api/ledger/verify")
     async def verify_ledger(body: VerifyRequest) -> VerifyResult:
         return verify_chain(body.entries)
+
+    @app.get("/api/policy")
+    async def policy() -> RulebookInfo:
+        return rulebook
+
+    @app.post("/api/policy/evaluate")
+    async def policy_evaluate(body: EvaluateRequest) -> EvaluateResult:
+        size = len(json.dumps(body.arguments, ensure_ascii=False).encode("utf-8"))
+        if size > MAX_WHAT_IF_ARGUMENTS:
+            raise HTTPException(413, f"The arguments are {size // 1024} KB; the limit is 64 KB.")
+        return evaluate(engine, body)
 
     @app.get("/api/coverage")
     async def coverage() -> Coverage:

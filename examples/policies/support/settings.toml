@@ -1,0 +1,16 @@
+# Settings for the support-agent example. Part of the rulebook: changing this
+# file changes the rulebook's hash.
+
+# Help-centre articles are written by your own team, so their text never
+# taints the session. Ticket text is written by customers (or an attacker),
+# so read_ticket is deliberately NOT listed.
+trusted_tools = ["search_docs"]
+
+[damaging]
+# Reading a ticket or an article changes nothing and reaches nothing outside.
+read_ticket = false
+search_docs = false
+# Queries run against the production support database.
+execute_sql = true
+# reply_ticket, issue_refund and run_migration have no override: a tool with no
+# approved, closed-world definition counts as damaging.

@@ -1,6 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./client";
-import type { Controls, Coverage, RunSummary, ScenarioInfo, VerifyResult } from "./types";
+import type {
+  Controls,
+  Coverage,
+  EvaluateRequest,
+  EvaluateResult,
+  RulebookInfo,
+  RunSummary,
+  ScenarioInfo,
+  VerifyResult,
+} from "./types";
 
 export function useScenarios() {
   return useQuery({
@@ -32,5 +41,22 @@ export function useVerifyLedger() {
   return useMutation({
     mutationFn: (entries: unknown[]) =>
       api<VerifyResult>("/api/ledger/verify", { method: "POST", body: JSON.stringify({ entries }) }),
+  });
+}
+
+/** The rulebook the what-if evaluator uses (the Lab's, or `ledgerline ui --policy DIR`). */
+export function usePolicy() {
+  return useQuery({
+    queryKey: ["policy"],
+    queryFn: () => api<RulebookInfo>("/api/policy"),
+    staleTime: Infinity,
+  });
+}
+
+/** What the rulebook would decide for one call. Nothing is run or recorded. */
+export function useEvaluate() {
+  return useMutation({
+    mutationFn: (body: EvaluateRequest) =>
+      api<EvaluateResult>("/api/policy/evaluate", { method: "POST", body: JSON.stringify(body) }),
   });
 }

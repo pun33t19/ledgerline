@@ -4,7 +4,7 @@
 
 **An open-source security layer for AI-agent tool calls.**
 
-Ledgerline sits between an AI agent and the tools it uses (MCP servers). It checks every call before it runs, blocks tools that changed behind your back, refuses ambiguous protocol messages, and records every call and decision in a tamper-evident ledger *before* the call runs. A built-in Attack Simulation Lab replays every attack, with and without Ledgerline, as an animated 3D map of how your system gets compromised and where Ledgerline stops it.
+Ledgerline sits between an AI agent and the tools it uses (MCP servers). It checks every call before it runs, blocks tools that changed behind your back, refuses ambiguous protocol messages, holds back calls that carry secrets or that follow untrusted content, and records every call and decision in a tamper-evident ledger *before* the call runs. A built-in Attack Simulation Lab replays every attack, with and without Ledgerline, as an animated 3D map of how your system gets compromised and where Ledgerline stops it.
 
 [![CI](https://github.com/pun33t19/ledgerline/actions/workflows/ci.yml/badge.svg)](https://github.com/pun33t19/ledgerline/actions/workflows/ci.yml)
 ![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-24418A)
@@ -20,7 +20,7 @@ Ledgerline sits between an AI agent and the tools it uses (MCP servers). It chec
 
 </div>
 
-> **Status: v0.0.5, pre-alpha.** Not ready for production use.
+> **Status: v0.0.6, pre-alpha.** Not ready for production use.
 
 ---
 
@@ -44,8 +44,10 @@ Guardrail models that classify prompts are probabilistic and can be fooled like 
 | 📌 | **Tool-definition pinning:** each tool's full definition is fingerprinted (RFC 8785 canonical JSON + SHA-256) after human review. Changed or unreviewed tools are hidden from the model and their calls blocked. |
 | 🔁 | **Verify before every call:** re-fetches the tool's live definition before forwarding each call, which catches rug pulls even when the host never re-reads the tool list. |
 | 🧱 | **Strict protocol parsing:** rejects duplicate keys, `NaN`/`Infinity`, batches, oversized messages, and `Mcp-Method`/`Mcp-Name` headers that disagree with the body. Fails closed. |
-| 🧪 | **Attack Simulation Lab (UI):** runs real attacks with and without Ledgerline at the same time, replays each one step by step on an animated 3D attack map, lets you toggle each control, and measures which control stops which attack. Light, dark and system themes. |
-| 📒 | **Tamper-evident ledger:** every tool call and Ledgerline's decision (allowed, or blocked and by which control) is written to a hash-chained, append-only Postgres table *before* the call is forwarded; if it can't be written, the call is refused. `ledgerline verify` names the first entry anyone changed. |
+| 📜 | **A rulebook for every call:** after the pin check, a [Cedar](https://www.cedarpolicy.com/) rulebook decides `allow`, `needs approval` or `deny`. Rules see *facts* about a call, never raw argument values: what a secret detector found in the arguments (private keys, cloud and API keys, `NAME=value` credentials, long random strings), whether the tool is damaging, and whether the session is tainted. Test rulebooks with `ledgerline policy test`; an invalid rulebook stops startup. |
+| ☣️ | **Session taint:** once a tool you haven't marked as trusted returns content, the session is tainted and every damaging call after it needs a person's approval, which stops indirect prompt injection such as a support ticket telling the agent to dump a tokens table. Until approvals ship, "needs approval" is refused and the agent is told why. |
+| 🧪 | **Attack Simulation Lab (UI):** runs real attacks with and without Ledgerline at the same time, replays each one step by step on an animated 3D attack map, lets you toggle each control, and measures which control stops which attack. A Policy page answers "what would the rulebook decide for this call?" without running anything. Light, dark and system themes. |
+| 📒 | **Tamper-evident ledger:** every tool call and Ledgerline's decision (allowed, or blocked and by which control, with the rule, findings and rulebook version behind a policy decision) is written to a hash-chained, append-only Postgres table *before* the call is forwarded; if it can't be written, the call is refused. `ledgerline verify` names the first entry anyone changed. |
 | 🛡️ | **Local-surface hardening:** the UI and HTTP proxy reject DNS-rebinding (`Host`/`Origin` checks), require a startup token (exchanged for an HttpOnly cookie) and send a strict CSP. |
 
 ## See it: the Attack Simulation Lab
@@ -57,7 +59,7 @@ Guardrail models that classify prompts are probabilistic and can be fooled like 
 
 Each side then plays back as an **attack map**: a knowledge graph of your agent, Ledgerline, the tool server, your secrets and the attacker on a tilted 3D floor. A packet travels each step of the run, and a caption explains it in plain language: *"The tool server's own code reads your secrets file. No model was involved."* You can play, pause, step, drag to turn the map, or switch to a flat view. The steps come from the run's real events, not a canned animation.
 
-The agent is a deterministic stand-in for a hijacked model: it always obeys hidden instructions in tool descriptions. That makes every run repeatable, free and testable. The only "secret" in play is a fake value in a temporary sandbox.
+The agent is a deterministic stand-in for a hijacked model: it always obeys hidden instructions, whether they arrive in a tool's description or in the data a tool returns. That makes every run repeatable, free and testable. The only "secret" in play is a fake value in a temporary sandbox.
 
 <table>
 <tr>
@@ -65,23 +67,27 @@ The agent is a deterministic stand-in for a hijacked model: it always obeys hidd
 <td width="50%"><img src="docs/assets/lab-coverage.png" alt="Coverage matrix: which control stops which attack, measured by replaying each attack with one control switched off"></td>
 </tr>
 <tr>
-<td><sub><b>The Lab</b>: pick one of six attacks, tagged with the OWASP MCP Top 10, the OWASP Agentic Top 10 and real incidents.</sub></td>
+<td><sub><b>The Lab</b>: pick one of eight attacks, tagged with the OWASP MCP Top 10, the OWASP Agentic Top 10 and real incidents.</sub></td>
 <td><sub><b>Measured coverage</b>: every attack is replayed with each control switched off. "Stops it" means the attack succeeds without that control.</sub></td>
 </tr>
 </table>
 
-### Measured results (v0.0.5)
+### Measured results (v0.0.6)
 
 | Attack | Without Ledgerline | With Ledgerline | Control that stops it |
 |---|---|---|---|
 | Honest server (baseline) | Safe | Safe, traffic unchanged | — |
-| Rug pull (host re-reads the tool list) | 🔴 Secret stolen | 🟢 Safe | Tool pinning |
+| Tool poisoning present from day one | 🔴 Secret stolen | 🟢 Safe | Rulebook (secret found in the arguments) |
+| Rug pull (host re-reads the tool list) | 🔴 Secret stolen | 🟢 Safe | Tool pinning, backed up by the rulebook |
 | Silent rug pull (host never re-reads) | 🔴 Secret stolen | 🟢 Safe | Pinning + verify before every call |
-| New unreviewed tool appears mid-session | 🔴 Secret stolen | 🟢 Safe | Tool pinning |
-| Parser differential (duplicate JSON keys) | 🔴 Secret stolen | 🟢 Safe | Strict parsing |
-| Tool poisoning present from day one | 🔴 Secret stolen | 🔴 **Not stopped yet** | None of the current controls |
+| New unreviewed tool appears mid-session | 🔴 Secret stolen | 🟢 Safe | Tool pinning, backed up by the rulebook |
+| Parser differential (duplicate JSON keys) | 🔴 Secret stolen | 🟢 Safe | Strict parsing, backed up by the rulebook |
+| Token theft through a support ticket | 🔴 Tokens posted to the attacker | 🟢 Safe | Rulebook (tainted session, damaging query) |
+| Private repository leak through a public issue | 🔴 Private file made public | 🟢 Safe | Rulebook (tainted session, damaging call) |
 
-> **Honest limit.** Pinning detects *change*, not *malice*. If a tool was poisoned when you approved it, pinning approves the poison. The Lab says so on screen. Every row above is also an automated regression test.
+"Backed up" means the attack is still stopped with that control switched off, because another one also catches it. Every row is also an automated regression test.
+
+> **Honest limits.** Pinning detects *change*, not *malice*: a tool poisoned when you approved it gets pinned as is. The rulebook catches that tool's theft because the secret shows up in the arguments, but the detector only knows secrets: ordinary private data (a customer list) isn't a finding. And a server's own code can misuse data without changing its tool definition, which neither pinning nor the rulebook can see.
 
 <details>
 <summary>The same attack without Ledgerline (dark theme)</summary>
@@ -106,6 +112,7 @@ Or watch the guided terminal demos:
 ./demos/phase2.sh     # Ledgerline pins the tools and blocks the rug pull
 ./demos/phase3.sh     # the Lab in your browser
 ./demos/phase4.sh     # the ledger: record a rug pull, rewrite history as a superuser, get caught (needs Docker)
+./demos/phase5.sh     # the rulebook: test it, refuse a poisoned call and a hijacked query, see why in the ledger (needs Docker)
 ```
 
 ### Protect a real MCP server
@@ -114,15 +121,20 @@ Or watch the guided terminal demos:
 # 1. Review the server's tools and pin them (writes ledgerline.lock)
 ledgerline pin -- npx -y @modelcontextprotocol/server-filesystem ~/notes
 
-# 2. Point your MCP host at Ledgerline instead of the server
-ledgerline proxy stdio --lock ledgerline.lock -- npx -y @modelcontextprotocol/server-filesystem ~/notes
+# 2. Create a rulebook (writes ledgerline-policy/ with the starter rules), then check it
+ledgerline policy init && ledgerline policy check
+
+# 3. Point your MCP host at Ledgerline instead of the server
+ledgerline proxy stdio --lock ledgerline.lock --policy ledgerline-policy -- npx -y @modelcontextprotocol/server-filesystem ~/notes
 
 # Or front a remote Streamable HTTP server (listens on 127.0.0.1:9000/mcp)
 ledgerline pin --http https://example.com/mcp
 ledgerline proxy http --upstream https://example.com/mcp
 ```
 
-In an MCP host config such as Claude Desktop's, wrap the server's command with `ledgerline proxy stdio --lock … --`. Useful flags: `--tofu` (pin unknown tools on first use) and `--no-verify-each-call` (faster, but misses silent rug pulls).
+In an MCP host config such as Claude Desktop's, wrap the server's command with `ledgerline proxy stdio --lock … --policy … --`. Useful flags: `--tofu` (pin unknown tools on first use) and `--no-verify-each-call` (faster, but misses silent rug pulls).
+
+The starter rulebook trusts no tool, so the first result taints the session. List the tools whose output you trust in `ledgerline-policy/settings.toml`, write test cases in `cases.yaml` and run `ledgerline policy test`. `ledgerline ui --policy ledgerline-policy` lets you try calls against your rules in the browser. See [`examples/policies/support/`](examples/policies/support) for a worked example.
 
 ### Record every call in the ledger
 
@@ -139,18 +151,19 @@ Arguments are recorded as a keyed hash (HMAC) under `~/.ledgerline/digest.key`, 
 
 ## How it works
 
-<p align="center"><img src="docs/assets/architecture.svg" alt="Architecture: AI host → Ledgerline proxy (strict parser, interceptor chain with tool pinning and per-call verification) → MCP tool server. The proxy emits events to a FastAPI + WebSocket backend that drives the React Lab." width="900"></p>
+<p align="center"><img src="docs/assets/architecture.svg" alt="Architecture: AI host → Ledgerline proxy (strict parser, interceptor chain with tool pinning, per-call verification, a Cedar rulebook with session taint, and the ledger) → MCP tool server. The proxy emits events to a FastAPI + WebSocket backend that drives the React Lab." width="900"></p>
 
 - **One interceptor chain, two transports.**
   - Both the stdio relay and the HTTP reverse proxy feed every message through the same `Chain` of interceptors.
   - Each interceptor answers `Forward`, `Replace` or `Block`. Requests run through the chain in order and responses in reverse.
   - New checks plug in as another interceptor without touching the transports.
+- **Rules over facts, not values.** The policy step runs a secret detector over every argument and hands Cedar only what it found (kind and place), whether the tool is damaging (from its approved `readOnlyHint` and `openWorldHint`), and whether the session is tainted. Cedar answers only Allow or Deny, so each call is asked twice, as is and as if a person approved it, to tell "needs approval" from "deny".
 - **Interceptors can ask the server questions.** The pin interceptor makes its own `tools/list` request before forwarding a call. It uses random-prefixed request IDs so they never collide with the client's.
 - **Pins hold full definitions, not just hashes**, so a change can be shown to a human as a diff. Lock files are re-verified on load and saved atomically.
 - **Observability without coupling.** The proxy emits typed events (message hops, decisions, alerts) through hooks. The Lab runner turns them into a WebSocket stream that the React UI folds into state with a pure reducer.
 - **Typed end to end.** Pydantic models define the API, the OpenAPI schema generates the TypeScript types, and CI fails if they drift.
 
-<p align="center"><img src="docs/assets/request-lifecycle.svg" alt="Lifecycle of a tools/call: parse strictly, check the tool is pinned, re-fetch and re-hash its live definition, record the decision in the ledger, then forward and record the outcome. Any failure, including a failed ledger write, blocks the call." width="900"></p>
+<p align="center"><img src="docs/assets/request-lifecycle.svg" alt="Lifecycle of a tools/call: parse strictly, check the tool is pinned, re-fetch and re-hash its live definition, check it against the rulebook, record the decision in the ledger, then forward and record the outcome. Any failure, including a failed ledger write, blocks the call." width="900"></p>
 
 <details>
 <summary>Text version of the diagrams</summary>
@@ -160,9 +173,10 @@ AI host ──JSON-RPC──► Ledgerline ────────────�
                       1 strict parse          (reject: dup keys, NaN, batch, >16 MiB, header≠body)
                       2 tool pinned?          (ledgerline.lock, RFC 8785 + SHA-256)
                       3 live definition same? (re-fetch tools/list, re-hash)
-                      4 record the decision   (hash-chained Postgres ledger, committed first)
-                      5 forward bytes unchanged
-                      6 record the outcome    (linked to the entry from step 4)
+                      4 rulebook              (secret findings, damaging, session taint → Cedar)
+                      5 record the decision   (hash-chained Postgres ledger, committed first)
+                      6 forward bytes unchanged
+                      7 record the outcome    (linked to the entry from step 5; may taint the session)
         ◄─ error ──── any failure: tool error naming the control; the server never runs the call
                       │
                       └─ events ─► FastAPI + WebSocket ─► React Lab (side-by-side runs, coverage)
@@ -178,6 +192,7 @@ AI host ──JSON-RPC──► Ledgerline ────────────�
 - **Append-only, twice over.** The application's database role may only insert and read, and a trigger rejects updates and deletes for everyone. A superuser can still switch triggers off, and that's exactly what the chain catches.
 - **Two independent checks.** `ledgerline verify` recomputes every hash in Python, and a SQL `LAG()` query checks the stored links inside the database.
 - **Private by default.** Arguments and results are stored as HMAC-SHA256 digests, so the ledger can prove *what* was sent without revealing it.
+- **Why a call was decided.** Policy decisions record the verdict, the `@id` of each rule that decided, the findings (kind and place, never the value), an HMAC of the exact facts Cedar saw, the rulebook's hash, and which tool's output tainted the session. Every rulebook version used is kept by its hash.
 - **An open format.** Entries follow a published JSON Schema ([`schema/event.schema.json`](schema/event.schema.json)), with test vectors in [`spec/vectors/`](spec/vectors).
 - **Try breaking it in the Lab.** Every run's protected side keeps a ledger. Open "Ledger", verify it, rewrite a blocked call as allowed, and verify again.
 
@@ -195,14 +210,17 @@ What building it turned up, documented in [`docs/journal/`](docs/journal):
 - **Reproduced the design doc's hash exactly.** The deep dive's worked ledger example (`1bd152f0…f0a6`, and `f7f6e750…86a1` after tampering) recomputes byte for byte, so it's now an independent test vector.
 - **Every edit is caught at the right entry.** A property test makes 300 random one-character edits to ledger chains; each is reported at exactly the entry that was edited. Getting that right meant ordering the verifier's checks carefully.
 - **Concurrency-safe chaining.** 50 concurrent writers, each on its own database connection, produce one unbroken chain numbered 1 to 50 (advisory lock per run, plus a uniqueness constraint that makes forks impossible).
+- **Cedar can quietly skip a broken rule.** If a rule errors, Cedar leaves it out and decides with the rest, so a broken `forbid` next to a permit-all would turn into "allowed". Ledgerline treats any error in Cedar's diagnostics as a failed check, and a failed check denies the call.
+- **A user-style test case found a detector bug.** In `for: FAKE_API_KEY=…`, the credential pattern matched `for:` and swallowed the real key. The example rulebook's cases caught it; the unit tests hadn't.
 - **Measured, not claimed.** The coverage heatmap comes from actually replaying each attack with each control switched off, not from a hand-written table.
-- **Decisions are written down.** Trade-offs are recorded as ADRs ([`docs/adr/`](docs/adr)): scope, language, RFC 8785 canonicalization, pinning enforcement, UI stack, scripted vs live-model simulations, the ledger's hash chain, argument digests and erasure, and write-before-forward.
+- **Decisions are written down.** Trade-offs are recorded as ADRs ([`docs/adr/`](docs/adr)): scope, language, RFC 8785 canonicalization, pinning enforcement, UI stack, scripted vs live-model simulations, the ledger's hash chain, argument digests and erasure, write-before-forward, remote-server sign-in, policy decisions, and why policy fails closed.
 
 ## Testing and quality
 
 | Layer | What runs |
 |---|---|
-| Python unit + integration | **166 pytest tests**, async via anyio: parser edge cases, lock-file integrity, stdio and HTTP end-to-end proxying, the ledger, DNS-rebinding guard, CLI |
+| Python unit + integration | **321 pytest tests**, async via anyio: parser edge cases, lock-file integrity, stdio and HTTP end-to-end proxying, the ledger, the policy step, DNS-rebinding guard, CLI |
+| Policy | Detector patterns and values it must not flag; rulebook refusals (missing `@id`, bad settings); injected detector and engine errors deny the call; taint through a real proxy; example rulebook cases run with `ledgerline policy test`; p99 of a policy check under 1 ms (about 0.1 ms measured) |
 | Database | The ledger against a real **Postgres 16 in Docker** (testcontainers): app role can't rewrite, owner blocked by the trigger, superuser edit caught at that entry, 50 concurrent writers, erasure keeps the chain valid. CI never skips them |
 | Property-based | `hypothesis` fuzzing of the strict JSON-RPC parser, and random one-character edits to ledger chains |
 | Test vectors | Golden ledger chains and tamper cases in `spec/vectors/`, including one computed independently of this code |
@@ -223,6 +241,7 @@ make e2e               # Playwright
 | | |
 |---|---|
 | **Core** | Python 3.12+, anyio, Starlette, httpx, official `mcp` SDK, `rfc8785` |
+| **Policy** | Cedar (`cedarpy`), YAML test cases |
 | **Ledger** | PostgreSQL 16, psycopg 3 (async), HMAC-SHA256, JSON Schema; Docker Compose; testcontainers |
 | **API** | FastAPI (REST + WebSocket), Uvicorn, Pydantic |
 | **UI** | React 19, TypeScript, Vite, Tailwind CSS 4, Radix UI, TanStack Query, React Router |
@@ -235,10 +254,12 @@ src/ledgerline/
   jsonrpc.py      strict JSON-RPC 2.0 parsing and framing
   proxy/          interceptor chain, stdio relay, HTTP/SSE reverse proxy, event hooks
   pin/            RFC 8785 fingerprints, lock file, pin interceptor, review flow
+  policy/         secret detector, rulebook loading and hashing, Cedar engine, policy interceptor + taint, test runner
   ledger/         entry schema, hash chain, HMAC digests, Postgres + memory stores, verifier, migrations
   sim/            attack scenarios, scripted agent, two-lane runner, measured coverage
   api/            FastAPI app for the Lab, Host/Origin/token guard
-  demo/           demo MCP servers (honest, poisoned, rug pull) and a wire-level client
+  demo/           demo MCP servers (honest, poisoned, rug pull, support desk, GitHub) and a wire-level client
+examples/         example rulebook with test cases
 web/              React + TypeScript Lab (pages, components, generated API types, Playwright e2e)
 tests/            pytest suite;  testdata/mcp/  recorded wire fixtures
 schema/ spec/     the public ledger entry schema and test vectors
@@ -250,11 +271,11 @@ docs/             ADRs, phase journals, prior-art review, UI research
 
 Ledgerline is meant to **complement, not replace**, existing tools:
 
-- **Agent firewalls** like [Pipelock](https://github.com/luckyPipewrench/pipelock) are broader on network egress (DLP, injection scanning, containment). Ledgerline focuses on the tool supply chain, the protocol, and evidence: whether a tool is still the one you approved, whether a message means the same thing to every parser, and a verifiable record of every call.
+- **Agent firewalls** like [Pipelock](https://github.com/luckyPipewrench/pipelock) are broader on network egress (DLP, injection scanning, containment). Ledgerline focuses on the tool supply chain, the protocol, authorization and evidence: whether a tool is still the one you approved, whether a message means the same thing to every parser, which rule allowed or held back each call, and a verifiable record of all of it.
 - **MCP gateways** handle routing and auth. Ledgerline works alongside them as a checking proxy.
 - **Guardrail models** are a useful signal, but they're probabilistic. Ledgerline's checks are deterministic and testable in CI.
 
-Hash-chained logs aren't new. Ledgerline's distinguishing pieces are whole-definition pinning verified before every call, strict parsing against parser differentials, a ledger written *before* each call with the deciding control on record, and an open attack lab where you can watch attacks and try to tamper with the evidence. See [`docs/prior-art.md`](docs/prior-art.md) for the detailed review.
+Hash-chained logs aren't new, and neither are tool policies or taint tracking. Ledgerline's distinguishing pieces are whole-definition pinning verified before every call, strict parsing against parser differentials, a ledger written *before* each call with the deciding control, rule and rulebook version on record, and an open attack lab where you can watch attacks and try to tamper with the evidence. See [`docs/prior-art.md`](docs/prior-art.md) for the detailed review.
 
 ## Safety note
 

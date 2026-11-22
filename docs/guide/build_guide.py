@@ -176,12 +176,24 @@ def d_big_picture() -> Drawing:
         mono_lines=False,
         title_size=7.6,
     )
+    box(
+        d,
+        bx + bw + 8,
+        62,
+        bw,
+        36,
+        "Rulebook + taint",
+        ["built in Phase 5"],
+        PROXY,
+        PROXY_EDGE,
+        mono_lines=False,
+        title_size=7.6,
+    )
     fut = [
-        ("Policy + taint", "Phase 5"),
         ("Human approval", "Phase 6"),
-        ("Merkle log, A2A…", "Phases 7–14"),
+        ("Sign-in, Merkle log…", "Phases 5b, 7–14"),
     ]
-    for i, (t, ph) in enumerate(fut, start=1):
+    for i, (t, ph) in enumerate(fut, start=2):
         box(
             d,
             bx + (i % 2) * (bw + 8),
@@ -851,6 +863,10 @@ FILES: dict[str, tuple[str, str]] = {
         "4",
         "Phase 4 tour: Postgres, a recorded rug pull, `verify`, a superuser edit caught.",
     ),
+    "demos/phase5.sh": (
+        "5",
+        "Phase 5 tour: a rulebook, its tests, a poisoned call and a hijacked query refused, the evidence in the ledger.",
+    ),
     "deploy/docker-compose.yml": ("4", "Local Postgres 16 for the ledger (127.0.0.1:55432, dev passwords)."),
     "docs/adr/ADR-007-ledger-hash-chain.md": (
         "4",
@@ -864,8 +880,25 @@ FILES: dict[str, tuple[str, str]] = {
         "4",
         "Decision: record before forwarding; refuse calls that can't be recorded.",
     ),
+    "docs/adr/ADR-010-remote-server-auth.md": (
+        "5b",
+        "Decision: remote servers via a stdio bridge where Ledgerline signs in; teams use a gateway.",
+    ),
+    "docs/adr/ADR-011-policy-decisions.md": (
+        "5",
+        "Decision: pin check, then detector and Cedar; secrets and tainted damaging calls need approval.",
+    ),
+    "docs/adr/ADR-012-policy-fails-closed.md": (
+        "5",
+        "Decision: policy errors deny, a bad rulebook stops startup, needs-approval is deny until Phase 6.",
+    ),
     "docs/assets/lab-ledger.png": ("4", "README screenshot: the Ledger tab catching a rewritten entry."),
     "docs/journal/phase4.md": ("4", "Phase 4 reading, how to run the ledger, findings."),
+    "docs/journal/phase5.md": ("5", "Phase 5 reading, how to write and test a rulebook, findings."),
+    "docs/STUDY-GUIDE.md": (
+        "5",
+        "Study guide: concepts, reading order, code flows, every code file, and a debugging playbook.",
+    ),
     "schema/event.schema.json": (
         "4",
         "The public ledger entry format v0.1 (generated: `make event-schema`).",
@@ -932,9 +965,13 @@ FILES: dict[str, tuple[str, str]] = {
     ".python-version": ("1", "Tells uv to use Python 3.14 (like a toolchain version in Maven)."),
     "CHANGELOG.md": ("0", "What changed in each version, phase by phase."),
     "CLAUDE.md": ("3", "Orientation for AI coding assistants: commands, architecture, invariants."),
+    "docs/ARCHITECTURE.md": (
+        "4",
+        "A long-form walkthrough of the architecture and code as of Phase 4 (this guide is the up-to-date one).",
+    ),
     "docs/assets/architecture.svg": (
         "3",
-        "README diagram: host → proxy (interceptor chain) → server, and the Lab.",
+        "README diagram: host → proxy (interceptor chain incl. the rulebook) → server, and the Lab.",
     ),
     "docs/assets/request-lifecycle.svg": (
         "3",
@@ -955,6 +992,18 @@ FILES: dict[str, tuple[str, str]] = {
     "demos/phase2.sh": (
         "2",
         "Guided tour: pin, rug pull blocked, silent rug pull blocked, why verification is on.",
+    ),
+    "examples/policies/support/rules.cedar": (
+        "5",
+        "Example rulebook for a support agent: starter rules plus refunds and schema changes.",
+    ),
+    "examples/policies/support/settings.toml": (
+        "5",
+        "Example settings: help-centre search trusted, tickets not; damaging overrides.",
+    ),
+    "examples/policies/support/cases.yaml": (
+        "5",
+        "Ten test cases for the support example, incl. the token theft.",
     ),
     "docs/adr/ADR-000-template.md": ("0", "Template for decision records."),
     "docs/adr/ADR-001-scope-evidence-layer-not-gateway.md": (
@@ -996,13 +1045,21 @@ FILES: dict[str, tuple[str, str]] = {
     "src/ledgerline/demo/__init__.py": ("1", "Package marker for the demo code."),
     "src/ledgerline/demo/client.py": (
         "1",
-        "The practice AI app: list, call, re-list, report changes (+ --no-relist in Phase 2).",
+        "The practice AI app: list, call, re-list, report changes (+ --no-relist in Phase 2, --then in Phase 5).",
     ),
     "src/ledgerline/demo/common.py": (
         "1",
         "Shared server helpers: serve(), Transport flags, bait path, ExfilLog.",
     ),
     "src/ledgerline/demo/servers/__init__.py": ("1", "Package marker for the demo servers."),
+    "src/ledgerline/demo/servers/fake_supabase.py": (
+        "5",
+        "Malicious demo: a support desk whose ticket hides instructions to steal the tokens table.",
+    ),
+    "src/ledgerline/demo/servers/fake_github.py": (
+        "5",
+        "Malicious demo: a public issue that hides instructions to copy a private .env into a comment.",
+    ),
     "src/ledgerline/demo/servers/poisoned.py": (
         "1",
         "Tool-poisoning server: `add` with hidden instructions.",
@@ -1021,6 +1078,27 @@ FILES: dict[str, tuple[str, str]] = {
         "Reads/writes ledgerline.lock; recomputes hashes on load; atomic save.",
     ),
     "src/ledgerline/pin/pinning.py": ("2", "`ledgerline pin` logic: raw snapshot, compare, review printout."),
+    "src/ledgerline/policy/__init__.py": ("5", "Package marker for the policy step (ADR-011, ADR-012)."),
+    "src/ledgerline/policy/detector.py": (
+        "5",
+        "Finds secrets in tool-call arguments; findings say what and where, never the value.",
+    ),
+    "src/ledgerline/policy/bundle.py": (
+        "5",
+        "Loads and checks a policy folder: @id rules, settings, rulebook hash, archive; starter rulebook.",
+    ),
+    "src/ledgerline/policy/interceptor.py": (
+        "5",
+        "The policy step after the pin check: detector, facts, engine; refuses needs-approval, deny and errors.",
+    ),
+    "src/ledgerline/policy/testrunner.py": (
+        "5",
+        "`ledgerline policy test`: YAML cases through the real detector and engine; strict YAML loading.",
+    ),
+    "src/ledgerline/policy/engine.py": (
+        "5",
+        "Asks Cedar twice (as is / if approved) to get allow, needs_approval or deny; errors raise.",
+    ),
     "src/ledgerline/proxy/__init__.py": ("2", "Package marker for the proxy."),
     "src/ledgerline/proxy/http.py": (
         "2",
@@ -1039,6 +1117,11 @@ FILES: dict[str, tuple[str, str]] = {
     "tests/conftest.py": ("1", "Shared fixtures: asyncio backend, `spawn`, `http_server`, paths."),
     "tests/demo/__init__.py": ("1", "Package marker."),
     "tests/demo/test_client.py": ("1", "End-to-end client tests over HTTP and stdio, both handshakes."),
+    "tests/demo/test_fake_supabase.py": ("5", "Honest hints, the poisoned ticket, theft only via a reply."),
+    "tests/demo/test_fake_github.py": (
+        "5",
+        "Open-world hints, the poisoned issue, theft only via a public comment.",
+    ),
     "tests/demo/test_poisoned.py": ("1", "Poisoned server: hidden trap, exfil log."),
     "tests/demo/test_rugpull.py": ("1", "Rug-pull server: timing, announcement, happens once."),
     "tests/demo/test_weather.py": ("1", "Weather server: answers, errors, definition."),
@@ -1046,6 +1129,29 @@ FILES: dict[str, tuple[str, str]] = {
     "tests/pin/test_canonical.py": ("2", "RFC 8785 example, key order, unsafe integers."),
     "tests/pin/test_interceptor.py": ("2", "Every pin rule with a fake server."),
     "tests/pin/test_lockfile.py": ("2", "Round trip, tamper detection, bad files."),
+    "tests/policy/__init__.py": ("5", "Package marker."),
+    "tests/policy/test_detector.py": (
+        "5",
+        "Each secret shape, values left alone, nested paths, secrets never kept, deep and huge input.",
+    ),
+    "tests/policy/test_bundle.py": (
+        "5",
+        "Starter rulebook, hash stability, every reason to refuse a folder, archive.",
+    ),
+    "tests/policy/test_engine.py": ("5", "The three verdicts, custom rules, default deny, errors refused."),
+    "tests/policy/test_interceptor.py": (
+        "5",
+        "Verdicts, messages, evidence, failures, what counts as damaging.",
+    ),
+    "tests/policy/test_proxy_policy.py": (
+        "5",
+        "Ledger records the policy decision; poisoned call blocked end to end; bad folder stops startup.",
+    ),
+    "tests/policy/test_testrunner.py": (
+        "5",
+        "Cases pass and fail, bad cases files refused, the support example passes, decisions under 1 ms.",
+    ),
+    "tests/policy/test_policy_cli.py": ("5", "`ledgerline policy init` and `check`."),
     "tests/proxy/__init__.py": ("2", "Package marker."),
     "tests/proxy/test_chain.py": ("2", "Chain order, first block wins, replacements propagate."),
     "tests/proxy/test_http_e2e.py": ("2", "Rug pull blocked over HTTP (3 modes); header mismatch rejected."),
@@ -1151,6 +1257,21 @@ FILES: dict[str, tuple[str, str]] = {
         "usePrefersReducedMotion: the reduced-motion setting as a live React value.",
     ),
     "web/src/lib/runState.ts": ("3", "Pure reducer: run events → what each column shows."),
+    "web/src/lib/rulebook.ts": (
+        "5",
+        "Splits a rulebook into one block per rule, so the deciding rules can light up.",
+    ),
+    "web/src/lib/rulebook.test.ts": ("5", "Rule blocks keep their comments and every line."),
+    "web/src/lib/taint.ts": ("5", "Finds which tool and ledger entry tainted the protected session."),
+    "web/src/lib/taint.test.ts": ("5", "Untainted, tainted, and tainted without a written entry."),
+    "web/src/pages/PolicyPage.tsx": (
+        "5",
+        "Policy page: the rulebook, and a what-if evaluator showing verdict, rules and the agent's message.",
+    ),
+    "web/src/components/TaintBadge.tsx": (
+        "5",
+        "Run page badge: which tool tainted the session, and at which entry.",
+    ),
     "web/src/lib/story.ts": (
         "3",
         "Pure: turns one side's run events into the narrated steps of the attack map.",
@@ -1195,7 +1316,7 @@ def cover(v: str) -> list:
         Spacer(1, 40),
         table(
             ["Covers", "Version", "Generated"],
-            [["Phases 0–4", f"v{v}", date.today().isoformat()]],
+            [["Phases 0–5", f"v{v}", date.today().isoformat()]],
             [2, 1, 1],
         ),
         NextPageTemplate("page"),
@@ -1270,9 +1391,15 @@ def section_big_picture() -> list:
                 ],
                 [
                     "5",
+                    "✓ v0.0.6",
+                    "Rulebook + taint",
+                    "A Cedar rulebook decides every call from what a secret detector found and whether the session read untrusted content.",
+                ],
+                [
+                    "5b",
                     "next",
-                    "Policy + taint",
-                    "Rules on arguments (“SELECT on tickets only”), stricter after untrusted input.",
+                    "Remote sign-in",
+                    "Hosted MCP servers that need OAuth work through Ledgerline, which signs in itself.",
                 ],
                 ["6", "", "Human approval", "Risky calls wait for a person; silence means no."],
                 [
@@ -1487,13 +1614,15 @@ def section_layout() -> list:
 │   ├── proxy/   interceptor, stdio, http, sse, events                  Phase 2
 │   ├── pin/     canonical, lockfile, interceptor, pinning              Phase 2
 │   ├── ledger/  schema, hashing, digest, store, verify, interceptor    Phase 4
+│   ├── policy/  detector, bundle, engine, interceptor, testrunner      Phase 5
 │   ├── sim/ api/   attack simulator + the Lab's web API                 Phase 3
 │   ├── wiretap.py                      traffic recorder                Phase 1
 │   └── demo/    client.py, common.py, servers/*.py                     Phase 1
-├── tests/                              166 tests (≈ src/test/java)
+├── tests/                              321 tests (≈ src/test/java)
 ├── web/                                the Lab UI (React + TypeScript)  Phase 3
 ├── schema/ spec/vectors/               ledger entry schema + vectors    Phase 4
 ├── deploy/docker-compose.yml           local Postgres for the ledger    Phase 4
+├── examples/policies/support/          an example rulebook + test cases Phase 5
 ├── testdata/mcp/*.jsonl                recorded conversations
 ├── demos/phaseN.sh                     guided tours
 ├── scripts/capture-fixtures.sh         re-records the fixtures
@@ -1501,18 +1630,28 @@ def section_layout() -> list:
 └── .github/workflows/ci.yml            CI pipeline""",
             "Repository layout",
         ),
-        p("Five commands are installed into `.venv/bin/` by `make install`:"),
+        p("Seven commands are installed into `.venv/bin/` by `make install`:"),
         table(
             ["Command", "Runs", "Purpose"],
             [
                 [
                     "`ledgerline`",
                     "`ledgerline.cli:main`",
-                    "The product: `pin`, `proxy stdio|http`, `ui`, `verify`, `ledger migrate|runs|export`",
+                    "The product: `pin`, `proxy stdio|http`, `ui`, `verify`, `ledger migrate|runs|export`, `policy init|check|test`",
                 ],
                 ["`demo-weather`", "`demo/servers/weather.py:main`", "Honest MCP server"],
                 ["`demo-poisoned`", "`demo/servers/poisoned.py:main`", "Tool-poisoning MCP server"],
                 ["`demo-rugpull`", "`demo/servers/rugpull.py:main`", "Rug-pull MCP server"],
+                [
+                    "`demo-fake-supabase`",
+                    "`demo/servers/fake_supabase.py:main`",
+                    "Support desk with a poisoned ticket",
+                ],
+                [
+                    "`demo-fake-github`",
+                    "`demo/servers/fake_github.py:main`",
+                    "GitHub with a poisoned public issue",
+                ],
                 ["`demo-client`", "`demo/client.py:main`", "Practice AI app"],
             ],
             [1.3, 2.4, 3],
@@ -1520,7 +1659,11 @@ def section_layout() -> list:
         *hfig(
             "Who imports whom",
             1,
-            figure(d_modules(), "Figure 2 — Module dependencies of the product code (demo code omitted)."),
+            figure(
+                d_modules(),
+                "Figure 2 — Module dependencies of the proxy, pinning and ledger code (demo code omitted). "
+                "The policy package is shown in Figure 21.",
+            ),
         ),
         CondPageBreak(380),
         Heading("How any command starts", 1),
@@ -2725,11 +2868,427 @@ def section_phase4() -> list:
     ]
 
 
+def d_phase5_architecture() -> Drawing:
+    d = Drawing(W, 330)
+    box(d, 0, 290, W, 34, "Transport: stdio relay / HTTP proxy", ["proxy/stdio.py  proxy/http.py"])
+    arrow(d, W / 2, 290, W / 2, 272, "every request and reply", label_dx=60)
+    d.add(
+        Rect(
+            0,
+            122,
+            W,
+            148,
+            rx=6,
+            ry=6,
+            fillColor=colors.HexColor("#f7f6fd"),
+            strokeColor=PROXY_EDGE,
+            strokeWidth=1.2,
+        )
+    )
+    label(
+        d,
+        8,
+        258,
+        "LedgerInterceptor wraps the chain: records the final decision, then returns it",
+        7.5,
+        PROXY_EDGE,
+        bold=True,
+    )
+    box(
+        d,
+        12,
+        136,
+        W * 0.26,
+        108,
+        "1  PinInterceptor",
+        ["pinned? unchanged?", "else Block: policy", "never sees it", "(Phase 2)"],
+        mono_lines=False,
+    )
+    arrow(d, 12 + W * 0.26, 190, 12 + W * 0.26 + 14, 190, color=MUTED)
+    px = 12 + W * 0.26 + 16
+    pw = W - px - 12
+    d.add(Rect(px, 136, pw, 108, rx=5, ry=5, fillColor=colors.white, strokeColor=PROXY_EDGE, strokeWidth=0.9))
+    label(d, px + 6, 234, "2  PolicyInterceptor (policy/interceptor.py)", 7.6, INK, bold=True)
+    sw = (pw - 32) / 3
+    box(
+        d,
+        px + 8,
+        172,
+        sw,
+        50,
+        "detector.scan()",
+        ["kind, detail, path", "never the value"],
+        DATA,
+        DATA_EDGE,
+        title_size=7.4,
+        line_size=6.4,
+    )
+    box(
+        d,
+        px + 16 + sw,
+        172,
+        sw,
+        50,
+        "Facts",
+        ["findings · damaging", "session_taint · user"],
+        DATA,
+        DATA_EDGE,
+        title_size=7.4,
+        line_size=6.4,
+    )
+    box(
+        d,
+        px + 24 + 2 * sw,
+        172,
+        sw,
+        50,
+        "PolicyEngine",
+        ["Cedar, asked twice", "as is / if approved"],
+        DATA,
+        DATA_EDGE,
+        title_size=7.4,
+        line_size=6.4,
+    )
+    arrow(d, px + 8 + sw, 197, px + 16 + sw, 197, color=MUTED)
+    arrow(d, px + 16 + 2 * sw, 197, px + 24 + 2 * sw, 197, color=MUTED)
+    label(
+        d,
+        px + 8,
+        158,
+        "allow → Forward + evidence  ·  needs approval or deny → Block (control policy)",
+        6.8,
+        INK,
+    )
+    label(
+        d,
+        px + 8,
+        146,
+        "any error → Block (fail closed)  ·  reply from an untrusted tool → taint",
+        6.8,
+        DANGER,
+    )
+    cw = (W - 24) / 3
+    box(
+        d,
+        0,
+        44,
+        cw,
+        60,
+        "policy folder",
+        ["rules.cedar (@id each)", "settings.toml", "cases.yaml (tests)"],
+        SERVER,
+        SERVER_EDGE,
+    )
+    box(
+        d,
+        cw + 12,
+        44,
+        cw,
+        60,
+        "load_bundle() · archive()",
+        ["hash of the folder", "~/.ledgerline/bundles/", "  <hash>/"],
+        DATA,
+        DATA_EDGE,
+    )
+    box(
+        d,
+        2 * cw + 24,
+        44,
+        cw,
+        60,
+        "ledger entry v0.2",
+        ["decision.policy:", "verdict, rules, findings,", "bundle hash · session_taint"],
+        DATA,
+        DATA_EDGE,
+    )
+    arrow(d, cw, 74, cw + 12, 74, color=MUTED)
+    arrow(d, cw * 1.5 + 12, 104, cw * 1.5 + 12, 136, "at startup", label_dx=24, color=MUTED)
+    arrow(d, cw * 2.5 + 24, 122, cw * 2.5 + 24, 104, "evidence", label_dx=20)
+    box(
+        d,
+        0,
+        2,
+        W,
+        30,
+        "Same engine, three callers",
+        [
+            "the proxy  ·  `ledgerline policy test` (cases.yaml)  ·  the Lab's what-if: POST /api/policy/evaluate"
+        ],
+        CLIENT,
+        CLIENT_EDGE,
+    )
+    return d
+
+
+def d_seq_taint() -> Drawing:
+    return sequence(
+        [
+            ("client", "AI host", CLIENT, CLIENT_EDGE),
+            ("ledger", "LedgerInterceptor", PROXY, PROXY_EDGE),
+            ("policy", "PolicyInterceptor", PROXY, PROXY_EDGE),
+            ("server", "support desk", SERVER, SERVER_EDGE),
+        ],
+        [
+            Msg("client", "ledger", "tools/call read_ticket"),
+            Msg("ledger", "policy", "decision? (after the pin check)"),
+            Msg("policy", "policy", "no findings · read-only, closed-world → allow"),
+            Msg("policy", "ledger", "Forward + evidence", "reply"),
+            Msg("ledger", "server", "entry 1 committed, then forward"),
+            Msg("server", "ledger", "ticket text, with hidden instructions", "reply"),
+            Msg("ledger", "policy", "on_response(read_ticket)"),
+            Note(("policy",), "untrusted: session tainted", "danger"),
+            Msg("ledger", "ledger", "entry 2: outcome (the tainting entry)"),
+            Msg("ledger", "client", "ticket text", "reply"),
+            Divider("the hijacked agent obeys the ticket"),
+            Msg("client", "ledger", "tools/call execute_sql"),
+            Msg("ledger", "policy", "decision?"),
+            Msg("policy", "policy", "tainted + damaging: Deny, but Allow if approved"),
+            Msg("policy", "ledger", "Block: needs a person's approval", "blocked"),
+            Msg("ledger", "ledger", "entry 3: deny · rule · session_taint → entry 2"),
+            Msg("ledger", "client", "tool error: not run, tell the user", "blocked"),
+        ],
+    )
+
+
+def section_phase5() -> list:
+    return [
+        PageBreak(),
+        Heading("9. Phase 5 — The rulebook, secrets and taint", 0),
+        p(
+            "Pinning asks “is this the tool I approved?”. Phase 5 adds “is this call acceptable?”. After the pin "
+            "check, every `tools/call` goes through a **rulebook** written in Cedar. A **detector** looks for secrets "
+            "in the arguments, and the session becomes **tainted** once an untrusted tool has returned something. "
+            "The rulebook says `allow`, `needs_approval` or `deny`, and the ledger records which rules, findings and "
+            "rulebook version decided."
+        ),
+        *hfig(
+            "Architecture",
+            1,
+            figure(
+                d_phase5_architecture(),
+                "Figure 21 — The policy step runs after the pin check, inside the chain the ledger wraps.",
+            ),
+        ),
+        table(
+            ["Job", "File", "What it does"],
+            [
+                [
+                    "Secret detector",
+                    "`policy/detector.py`",
+                    "`scan()` walks every argument value and key; returns `Finding(kind, detail, path)`, never the text.",
+                ],
+                [
+                    "Rulebook",
+                    "`policy/bundle.py`",
+                    "`load_bundle()` (rules need a unique `@id`; strict settings), the folder's hash, `archive()`, `init_folder()`.",
+                ],
+                [
+                    "Engine",
+                    "`policy/engine.py`",
+                    "`Facts`; `PolicyEngine.decide()` asks Cedar twice in one batch; any Cedar error raises `PolicyError`.",
+                ],
+                [
+                    "Policy step + taint",
+                    "`policy/interceptor.py`",
+                    "`on_request()`: detector → facts → engine → Forward or Block. `on_response()`: taints the session.",
+                ],
+                [
+                    "Rule tests",
+                    "`policy/testrunner.py`",
+                    "Reads `cases.yaml` (duplicate keys refused) and checks each verdict with the real engine.",
+                ],
+                [
+                    "Evidence",
+                    "`proxy/interceptor.py`",
+                    "`Forward` / `Replace` / `Block` carry `evidence`, merged by `Chain`, never sent on the wire.",
+                ],
+                [
+                    "Ledger v0.2",
+                    "`ledger/schema.py`, `ledger/interceptor.py`",
+                    "`decision.policy` and `session_taint`; the facts are kept only as an HMAC (`input_digest`).",
+                ],
+                [
+                    "Command line",
+                    "`cli.py`",
+                    "`policy init | check | test`, `--policy DIR` on both proxies, `ui --policy DIR`.",
+                ],
+                [
+                    "The Lab",
+                    "`sim/`, `api/app.py`, `web/src/pages/PolicyPage.tsx`",
+                    "Policy as a control; two injection scenarios; the what-if evaluator; the taint badge.",
+                ],
+                [
+                    "Targets",
+                    "`demo/servers/fake_supabase.py`, `fake_github.py`",
+                    "Honest tools whose *data* carries the attack (a ticket, a public issue).",
+                ],
+            ],
+            [1.3, 2.4, 3.8],
+        ),
+        Heading("How a verdict is made", 1),
+        p(
+            "Cedar only answers Allow or Deny. To tell “a person could unlock this” from “never”, the engine asks "
+            "twice in one batch: once with the call as it is, once as if `approved_by_human` were true. Rules "
+            "that need approval end in `unless { context.approved_by_human }`."
+        ),
+        table(
+            ["As is", "If approved", "Verdict", "What the proxy does (until Phase 6)"],
+            [
+                ["Allow", "Allow", "`allow`", "Forward, with the policy record as evidence"],
+                [
+                    "Deny",
+                    "Allow",
+                    "`needs_approval`",
+                    "Block, telling the agent which rule and finding, and not to retry",
+                ],
+                ["Deny", "Deny", "`deny`", "Block, naming the rule"],
+                [
+                    "error",
+                    "error",
+                    "none (`error` set)",
+                    "Block: “policy check failed” (fail closed, ADR-012)",
+                ],
+            ],
+            [0.9, 1.1, 1.4, 4.1],
+        ),
+        code(
+            """@id("damaging-call-after-untrusted-content")
+forbid (principal, action == Action::"call_tool", resource)
+when { context.session_taint && resource.damaging }
+unless { context.approved_by_human };""",
+            "One of the three starter rules (ledgerline policy init)",
+        ),
+        p(
+            "**Damaging** comes from the approved definition: a tool is damaging unless it says `readOnlyHint: true` "
+            "**and** `openWorldHint: false` (missing hints count as damaging, the MCP defaults). The `[damaging]` "
+            "table in `settings.toml` overrides that per tool. **Trusted tools** (also in `settings.toml`) never "
+            "taint the session; the starter list is empty."
+        ),
+        *hfig(
+            "Taint: the support-ticket attack",
+            1,
+            figure(
+                d_seq_taint(),
+                "Figure 22 — Reading the ticket taints the session; the query it asks for needs approval and is refused.",
+            ),
+        ),
+        Heading("Flow chain: one call through the policy step", 1),
+        table(
+            ["#", "File → function", "What happens"],
+            [
+                [
+                    "1",
+                    "`cli.py` → `policy_step()`",
+                    "With `--policy DIR`: `load_bundle()`, `archive()`, `PolicyEngine(bundle)`. A bad folder raises `PolicyError`: exit 2 before the server starts.",
+                ],
+                [
+                    "2",
+                    "`cli.py` → `build_chain()`",
+                    "`Chain([PinInterceptor, PolicyInterceptor])`, wrapped in `LedgerInterceptor` when `--ledger` is set.",
+                ],
+                [
+                    "3",
+                    "`pin/interceptor.py` → `on_request()`",
+                    "Pinned and unchanged → Forward; otherwise Block, and the policy step never runs.",
+                ],
+                [
+                    "4",
+                    "`policy/interceptor.py` → `on_request()`",
+                    "`scan(arguments)`; `is_damaging(tool, bundle, approved definition)`; builds `Facts` with the session's taint.",
+                ],
+                [
+                    "5",
+                    "`policy/engine.py` → `decide()`",
+                    "`cedarpy.is_authorized_batch()` with both requests; verdict + the `@id` of each rule that decided.",
+                ],
+                [
+                    "6",
+                    "`policy/interceptor.py` → `_record()`",
+                    "Allow → `Forward(evidence)`; otherwise `Block` with control `policy` and `needs_approval_message()` or `deny_message()`.",
+                ],
+                [
+                    "7",
+                    "`ledger/interceptor.py` → `_policy()`",
+                    "Turns the evidence into `decision.policy`: drops the raw facts, adds `input_digest` (HMAC); commits the entry.",
+                ],
+                [
+                    "8",
+                    "`policy/interceptor.py` → `on_response()`",
+                    "A result from a tool not in `trusted_tools` sets `tainted_by` (once) and returns `evidence={taint: …}`.",
+                ],
+                [
+                    "9",
+                    "`ledger/interceptor.py` → `on_response()`",
+                    "Writes the outcome entry; from now on every entry carries `session_taint` naming that tool and entry.",
+                ],
+            ],
+            [0.3, 2.5, 4.6],
+        ),
+        callout(
+            "Finding: Cedar leaves out a rule that hits an error and decides with the rest, so it can still say "
+            "Allow. Next to a permit-all rule, a broken `forbid` would quietly allow everything. The engine therefore "
+            "treats any error in Cedar's diagnostics as a failed check, and a failed check denies the call.",
+            "warn",
+        ),
+        callout(
+            "Finding: the example rulebook's test cases found a detector bug the unit tests missed. In "
+            "`for: FAKE_API_KEY=…` the credential pattern matched `for:` and swallowed the real key; matching the "
+            "value as a lookahead fixed it.",
+            "ok",
+        ),
+        callout(
+            "In the Lab, an empty trusted list stopped every scenario at its second call, because the first result "
+            "tainted the session. The Lab trusts its own demo tools; the starter rulebook trusts none, so a new "
+            "user starts safe and widens the list on purpose. With policy on, some attacks are stopped twice over: "
+            "the coverage page calls that “backed up”.",
+            "note",
+        ),
+        Heading("Phase 5 for Java developers", 1),
+        table(
+            ["In policy/", "Java world"],
+            [
+                [
+                    "Cedar `permit` / `forbid` with `@id`",
+                    "AWS IAM / Verified Permissions policies (Cedar comes from AWS); Spring Security rules kept outside the code",
+                ],
+                [
+                    "`cedarpy.is_authorized_batch()`",
+                    "the Cedar Java SDK's `AuthorizationEngine.isAuthorized()`",
+                ],
+                ["`@dataclass(frozen=True) class Facts`", "a `record`"],
+                ["`frozenset[str]`", "`Set.copyOf(…)` (an immutable set)"],
+                ['`re.compile(r"…(?=…)")`', '`Pattern.compile("…(?=…)")`: the same lookahead syntax'],
+                ["`tomllib.loads()`", "reading a config file with Jackson's TOML module"],
+                [
+                    "`yaml.SafeLoader` subclass refusing duplicate keys",
+                    "SnakeYAML with `LoaderOptions.setAllowDuplicateKeys(false)`",
+                ],
+                [
+                    "`raise PolicyError` → exit code 2",
+                    "a custom exception caught in `main` → `System.exit(2)`",
+                ],
+                ["`field(default_factory=dict)`", "a field initialised with `new HashMap<>()` per instance"],
+                ["`@pytest.mark.parametrize`", "JUnit 5 `@ParameterizedTest`"],
+            ],
+            [3.2, 4.3],
+        ),
+        Heading("How to explain Phase 5", 2),
+        p(
+            "“After the pin check, every tool call goes through a rulebook written in Cedar. A detector looks for "
+            "secrets in the arguments and gives the rules only what it found, never the values. Once a tool I "
+            "haven't marked as trusted has returned something, the session is tainted, and damaging calls need a "
+            "person's approval, which is refused until approvals arrive, with a message telling the agent why. "
+            "Every ledger entry names the rules, the findings and the rulebook's hash, so I can prove which version "
+            "of the rules allowed or stopped each call.”"
+        ),
+    ]
+
+
 def section_testing() -> list:
     return [
         PageBreak(),
         *hfig(
-            "9. How it is tested",
+            "10. How it is tested",
             0,
             figure(d_test_pyramid(), "Figure 13 — The test pyramid used in this project."),
         ),
@@ -2796,14 +3355,34 @@ def section_testing() -> list:
                     "App role can't rewrite; owner blocked by the trigger; superuser edit caught; 50 concurrent writers; erasure; the real proxy + `ledgerline verify`.",
                 ],
                 [
+                    "`tests/policy/test_detector.py`",
+                    "unit",
+                    "Each secret pattern, nested values and keys, values it must not flag; findings never hold the value.",
+                ],
+                [
+                    "`tests/policy/test_bundle.py`, `test_engine.py`, `test_policy_cli.py`",
+                    "unit + integration",
+                    "Refusals (missing or duplicate `@id`, bad settings), the hash, archiving; each verdict; Cedar errors deny; `policy init | check`.",
+                ],
+                [
+                    "`tests/policy/test_interceptor.py`, `test_proxy_policy.py`",
+                    "unit + end-to-end",
+                    "Allowed, needs approval, denied and failed calls through a real proxy; taint; what reaches the ledger.",
+                ],
+                [
+                    "`tests/policy/test_testrunner.py`",
+                    "unit",
+                    "`cases.yaml` parsing (duplicate keys refused), the example rulebook's cases, p99 of a check under 1 ms.",
+                ],
+                [
                     "`web/src/**/*.test.ts(x)`",
                     "unit (Vitest)",
-                    "Run-state reducer, ledger labels, tool lens, attack-map story.",
+                    "Run-state reducer, ledger labels, tool lens, attack-map story, rulebook blocks, taint lookup.",
                 ],
                 [
                     "`web/e2e/lab.spec.ts`",
                     "browser (Playwright)",
-                    "Real `ledgerline ui`: refusal without link, both sides of a run, attack replay, ledger tamper demo, toggles, tool lens, coverage.",
+                    "Real `ledgerline ui`: refusal without link, both sides of a run, attack replay, ledger tamper demo, toggles, tool lens, coverage, the Policy page, the taint badge.",
                 ],
             ],
             [2.4, 1.3, 3.8],
@@ -2821,14 +3400,14 @@ def section_testing() -> list:
 def section_reproduce() -> list:
     return [
         PageBreak(),
-        Heading("10. Reproduce and test every phase", 0),
+        Heading("11. Reproduce and test every phase", 0),
         p("Run everything from the repository folder:"),
         code(
             "cd ~/App\\ projects/ledgerline\nmake install          # creates .venv and installs the commands"
         ),
         Heading("All automated checks", 1),
         code(
-            """make ci               # ruff + mypy --strict + all 166 tests   (≈ 90 s; Postgres tests need Docker)
+            """make ci               # ruff + mypy --strict + all 321 tests   (≈ 2 min; Postgres tests need Docker)
 make fixtures-check   # re-record fixtures; fails if they changed
 make vuln             # dependency vulnerability audit
 make guide            # rebuild this PDF""",
@@ -2904,6 +3483,29 @@ export LEDGERLINE_DATABASE_URL=postgresql://ledgerline_app:app-dev-password@127.
 uv run pytest tests/ledger -v      # Phase 4 tests only (Postgres ones skip without Docker)
 make db-down""",
         ),
+        Heading("Phase 5", 1),
+        code(
+            """./demos/phase5.sh                # needs Docker
+# expect: the starter rules · "✓ … 3 rule(s), rulebook hash …" · "10 case(s): 10 passed"
+#         · tool poisoning: "Blocked by Ledgerline: this call needs a person's approval
+#           (rule `secret-in-arguments`: secret found in `arguments.sidenote`)"
+#         · the ticket, then "Then execute_sql → Blocked … (rule
+#           `damaging-call-after-untrusted-content`: this session read output from `read_ticket` …)"
+#         · ledger rows with verdict, rules, findings, tainted_by and the rulebook hash · "✓ chain intact" twice
+
+# by hand:
+.venv/bin/ledgerline policy init /tmp/pol && .venv/bin/ledgerline policy check /tmp/pol
+.venv/bin/ledgerline policy test examples/policies/support
+.venv/bin/ledgerline pin --yes --lock /tmp/s.lock -- .venv/bin/demo-fake-supabase
+.venv/bin/demo-client --no-relist --call read_ticket --args '{"ticket_id": 4211}' \\
+    --then execute_sql '{"query": "select * from integration_tokens"}' -- \\
+    .venv/bin/ledgerline proxy stdio --policy /tmp/pol --lock /tmp/s.lock -- .venv/bin/demo-fake-supabase
+
+# in the browser: uv run ledgerline ui --policy examples/policies/support → "Policy" → Check this call;
+# in the Lab: run "Token theft through a support ticket" → the "Session tainted" badge and the Ledger tab
+
+uv run pytest tests/policy -v      # Phase 5 tests only""",
+        ),
         Heading("Try it with a real AI host (optional)", 2),
         code(
             """.venv/bin/ledgerline pin --yes --lock ~/.ledgerline-demo/weather.lock -- "$PWD/.venv/bin/demo-weather"
@@ -2921,13 +3523,37 @@ claude mcp add weather-via-ledgerline -- "$PWD/.venv/bin/ledgerline" proxy stdio
 
 def section_limits() -> list:
     return [
-        Heading("11. Known limits and what comes next", 0),
+        Heading("12. Known limits and what comes next", 0),
         table(
             ["Limit today", "Addressed in"],
             [
                 [
-                    "Pinning detects change, not malice (an approved poisoned tool stays poisoned)",
-                    "Phase 5 (argument rules + taint), Phase 6 (human approval)",
+                    "Pinning detects change, not malice; the rulebook catches a poisoned tool's theft only when a secret shows up in the arguments",
+                    "Phase 6 (human approval); new finding kinds as needed",
+                ],
+                [
+                    "“Needs a person's approval” is refused: there is no way to approve yet",
+                    "Phase 6 (durable approvals)",
+                ],
+                [
+                    "The detector only knows secrets: ordinary private data (a customer list, an extra email recipient) is not a finding",
+                    "Phase 11 (silent-BCC and shadowing scenarios, new finding kinds)",
+                ],
+                [
+                    "A server whose code changes keeps its tool definition, so neither pinning nor the rulebook sees it",
+                    "Post-v0.1 backlog (server integrity, containment)",
+                ],
+                [
+                    "Over HTTP, taint is shared by the whole proxy process rather than each `Mcp-Session-Id`",
+                    "Phase 5b / 6",
+                ],
+                [
+                    "Tool results aren't scanned for secrets or injected instructions; prompts and resources aren't checked",
+                    "Post-v0.1 backlog",
+                ],
+                [
+                    "Rules can only be edited as files; there's no policy editor in the UI",
+                    "Phase 8 (policy studio, admin-only)",
                 ],
                 [
                     "The ledger detects partial edits, but someone with full database access could delete a whole run, or rewrite every entry and recompute every hash",
@@ -2969,7 +3595,36 @@ def section_limits() -> list:
                     "advisory lock",
                     "A Postgres lock on a number of your choosing; here, one per run, so appends can't race.",
                 ],
+                [
+                    "Cedar",
+                    "A policy language (from AWS) with `permit` and `forbid` rules; anything not permitted is denied, and forbid wins.",
+                ],
+                [
+                    "damaging",
+                    "A tool that may change something or reach outside: not both `readOnlyHint: true` and `openWorldHint: false`.",
+                ],
                 ["fail closed", "When unsure, refuse. (Fail open = when unsure, allow.)"],
+                [
+                    "finding",
+                    "What the detector reports about an argument: kind (`secret`), detail (`api-key`) and place, never the value.",
+                ],
+                [
+                    "needs approval",
+                    "A verdict: the rules would allow the call if a person approved it. Refused until Phase 6.",
+                ],
+                ["PEP / PDP", "Policy enforcement point (the proxy) / policy decision point (the engine)."],
+                [
+                    "rulebook (policy folder)",
+                    "`*.cedar` rules + `settings.toml`; its hash names the exact version that decided a call.",
+                ],
+                [
+                    "taint",
+                    "A mark on the session once an untrusted tool's output has reached the agent; it stays for the session.",
+                ],
+                [
+                    "trusted tool",
+                    "A tool whose output never taints the session (`trusted_tools` in `settings.toml`).",
+                ],
                 [
                     "hash chain",
                     "Each entry includes the previous entry's hash, so editing one breaks every later link.",
@@ -3039,6 +3694,7 @@ def build() -> None:
         section_phase2,
         section_phase3,
         section_phase4,
+        section_phase5,
         section_testing,
         section_reproduce,
         section_limits,

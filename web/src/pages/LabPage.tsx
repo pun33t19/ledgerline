@@ -148,7 +148,9 @@ export function LabPage() {
                   </td>
                   <td className="py-5 pr-4">
                     <Expected verdict={s.expected_protected} />
-                    {s.honest_note && (
+                    {/* From the expected outcome, not the honest note: a note states a limit
+                        (shown on the attack's page), even for attacks Ledgerline stops. */}
+                    {s.expected_protected === "harmed" && (
                       <span className="mt-1 block text-sm text-ink-muted">Not stopped yet</span>
                     )}
                   </td>

@@ -7,7 +7,7 @@ const run = (events: RunEvent[]) => events.reduce(applyEvent, initialRun());
 
 describe("applyEvent", () => {
   it("tracks status from start to finish", () => {
-    const controls = { pinning: true, verify_each_call: true, strict_parsing: true };
+    const controls = { pinning: true, verify_each_call: true, strict_parsing: true, policy: true };
     expect(run([]).status).toBe("connecting");
     const started = run([{ ...base, type: "run_started", run_id: "r1", scenario_id: "rug-pull", controls }]);
     expect(started.status).toBe("running");

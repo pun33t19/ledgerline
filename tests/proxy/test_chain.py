@@ -63,3 +63,16 @@ async def test_replacement_is_what_the_next_interceptor_sees() -> None:
     assert isinstance(decision, Replace)
     assert second.seen[0].params == {"name": "b"}
     assert second.seen[0].raw == encode(new_body).rstrip(b"\n")
+
+
+async def test_evidence_from_every_link_reaches_the_final_decision() -> None:
+    first = Recorder("a", [], Forward(evidence={"a": {"checked": True}}))
+    block = Block(error_response(1, -1, "no"), "test", evidence={"b": {"rule": "x"}})
+    decision = await Chain([first, Recorder("b", [], block)]).on_request(REQUEST, None)  # type: ignore[arg-type]
+    assert isinstance(decision, Block)
+    assert decision.evidence == {"a": {"checked": True}, "b": {"rule": "x"}}
+    assert block.evidence == {"b": {"rule": "x"}}  # the original decision isn't modified
+
+    allowed = await Chain([first, Recorder("c", [])]).on_request(REQUEST, None)  # type: ignore[arg-type]
+    assert isinstance(allowed, Forward)
+    assert allowed.evidence == {"a": {"checked": True}}

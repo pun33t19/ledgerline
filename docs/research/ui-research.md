@@ -99,6 +99,7 @@ ID, feature, and the phase that ships it (phase numbers follow the updated roadm
 | UI-34 | App shell: navigation, dark/light theme, keyboard navigation, accessible colour pairs | 3 → 8 |
 | UI-35 | Guided tours and glossary pop-overs (beginner mode) | 3 → 8 |
 | UI-36 | UI security: 127.0.0.1 binding, startup token, `Origin`/`Host` checks, CSP; OIDC login for shared deployments | 3 → 8 |
+| UI-37 | **Connections**: each remote MCP server, signed in or not, which account, sign out; tokens never shown (ADR-010) | 5b |
 
 ## 5. Technology choice
 

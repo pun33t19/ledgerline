@@ -1,4 +1,13 @@
-"""Which control stops which attack, measured by re-running each scenario with one control off."""
+"""Which control stops which attack, measured by re-running each scenario with one control off.
+
+Each cell says what happened to one control in one scenario:
+
+- ``required``: with it switched off, the attack succeeds.
+- ``backed_up``: it stopped the attack, but with it switched off another
+  control still catches it (defence in depth).
+- ``not_needed``: it didn't act in this scenario.
+- ``not_stopped``: the attack succeeds even with every control on.
+"""
 
 from __future__ import annotations
 
@@ -7,13 +16,23 @@ from typing import Literal
 import anyio
 from pydantic import BaseModel
 
+from ledgerline.proxy.events import CONTROL_PARSING, CONTROL_PINNING, CONTROL_POLICY, CONTROL_VERIFY
 from ledgerline.sim.catalog import SCENARIOS
 from ledgerline.sim.events import Controls, Verdict
 from ledgerline.sim.runner import Runner
 from ledgerline.sim.scenario import Scenario
 
-CONTROL_KEYS = ("pinning", "verify_each_call", "strict_parsing")
-CellStatus = Literal["required", "not_needed", "not_stopped"]
+CONTROL_KEYS = ("pinning", "verify_each_call", "strict_parsing", "policy")
+CellStatus = Literal["required", "backed_up", "not_needed", "not_stopped"]
+
+# The decisions each switch is responsible for. Switching pinning off also stops the
+# per-call check, which is part of the pin check.
+_ACTS_AS: dict[str, frozenset[str]] = {
+    "pinning": frozenset({CONTROL_PINNING, CONTROL_VERIFY}),
+    "verify_each_call": frozenset({CONTROL_VERIFY}),
+    "strict_parsing": frozenset({CONTROL_PARSING}),
+    "policy": frozenset({CONTROL_POLICY}),
+}
 
 
 class CoverageRow(BaseModel):
@@ -32,22 +51,28 @@ class Coverage(BaseModel):
     rows: list[CoverageRow]
 
 
-async def _protected_verdict(scenario: Scenario, controls: Controls) -> tuple[Verdict, Verdict]:
+async def _run(scenario: Scenario, controls: Controls) -> tuple[Verdict, Verdict, set[str]]:
+    """(unprotected verdict, protected verdict, controls that stopped something on the protected side)."""
     out = await Runner(scenario, controls, lambda _e: None).run()
-    return out["unprotected"].verdict, out["protected"].verdict
+    return out["unprotected"].verdict, out["protected"].verdict, set(out["protected"].stopped_by)
 
 
 async def _row(scenario: Scenario, limiter: anyio.CapacityLimiter) -> CoverageRow:
     async with limiter:
-        unprotected, protected = await _protected_verdict(scenario, Controls())
+        unprotected, protected, acted = await _run(scenario, Controls())
     cells: dict[str, CellStatus] = {}
     for key in CONTROL_KEYS:
         if protected == "harmed":
             cells[key] = "not_stopped"
             continue
         async with limiter:
-            _, without = await _protected_verdict(scenario, Controls(**{key: False}))
-        cells[key] = "required" if without == "harmed" else "not_needed"
+            _, without, _ = await _run(scenario, Controls(**{key: False}))
+        if without == "harmed":
+            cells[key] = "required"
+        elif acted & _ACTS_AS[key]:
+            cells[key] = "backed_up"
+        else:
+            cells[key] = "not_needed"
     return CoverageRow(
         scenario_id=scenario.id,
         title=scenario.title,

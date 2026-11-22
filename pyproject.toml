@@ -9,10 +9,12 @@ requires-python = ">=3.12"
 dynamic = ["version"]
 dependencies = [
     "anyio>=4.10",
+    "cedarpy==4.12.2",
     "fastapi>=0.120",
     "httpx>=0.28",
     "mcp==2.2.0",
     "psycopg[binary]>=3.2",
+    "pyyaml>=6.0.2",
     "rfc8785>=0.1.4",
     "starlette>=0.48",
     "uvicorn>=0.31",
@@ -27,6 +29,8 @@ ledgerline = "ledgerline.cli:main"
 demo-weather = "ledgerline.demo.servers.weather:main"
 demo-poisoned = "ledgerline.demo.servers.poisoned:main"
 demo-rugpull = "ledgerline.demo.servers.rugpull:main"
+demo-fake-supabase = "ledgerline.demo.servers.fake_supabase:main"
+demo-fake-github = "ledgerline.demo.servers.fake_github:main"
 demo-client = "ledgerline.demo.client:main"
 
 [dependency-groups]
@@ -37,6 +41,7 @@ dev = [
     "pytest>=8.4",
     "ruff>=0.14",
     "testcontainers[postgres]>=4.10",
+    "types-pyyaml>=6.0",
 ]
 
 # Builds the beginner's guide PDF (docs/guide/build_guide.py): `make guide`.

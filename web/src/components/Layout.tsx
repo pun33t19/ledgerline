@@ -38,6 +38,9 @@ export function Layout() {
             <NavLink to="/coverage" className={linkClass}>
               Coverage
             </NavLink>
+            <NavLink to="/policy" className={linkClass}>
+              Policy
+            </NavLink>
           </nav>
           <div className="ml-auto">
             <ThemeSwitch />
