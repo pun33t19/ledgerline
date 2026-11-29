@@ -384,6 +384,135 @@ Check:
 - Why is `True` not a valid id?
 - What is the difference between `error_response` and `tool_error_result`, and when is each used?
 
+<details>
+<summary><strong>Step by step: reading <code>jsonrpc.py</code></strong> (click to open)</summary>
+
+<br>
+
+Open [jsonrpc.py](../src/ledgerline/jsonrpc.py) beside this guide and read it top to bottom with these steps. Each step names the lines, what to notice, and why it matters. The file is about 200 lines; allow 30 to 45 minutes.
+
+**Step 1: The module docstring (lines 1–19).** Read it twice; it is the whole file's argument in four paragraphs.
+- MCP messages come in three kinds: a **request** has `method` and `id` and must be answered; a **notification** has `method` but no `id`; a **response** has `id` and exactly one of `result` or `error`.
+- The proxy parses every message so it can *decide*, but it forwards the **original bytes** whenever it changes nothing (transparency, section 2.3).
+- Parsing is strict on purpose: a proxy that reads a message differently from the server can be bypassed (a parser differential, section 2.4).
+
+**Step 2: Constants and type names (lines 27–36).**
+- `PARSE_ERROR`, `INVALID_REQUEST`, `INVALID_PARAMS`, `INTERNAL_ERROR` are the standard JSON-RPC 2.0 error codes, so any client understands them.
+- `MAX_MESSAGE_BYTES` is 16 MiB: one giant message can't exhaust memory.
+- `Id = str | int` and `JSON = dict[str, Any]` are type aliases, names for a type (no Java equivalent; like a `typedef` in C).
+
+**Step 3: `Kind` and `ParseError` (lines 39–51).**
+- `Kind` is an enum of the three message kinds.
+- `ParseError` extends `ValueError` and carries a `code`, the JSON-RPC error code to report. A caller catches it and answers with `error_response(None, e.code, str(e))`.
+
+**Step 4: `Message` (lines 53–80).**
+- `@dataclass(frozen=True)`: an immutable value, like a Java `record`.
+- It keeps **both** `body` (the parsed dict, used to inspect) and `raw` (the exact bytes, used to forward).
+- The properties `id`, `method`, `params` and `result` never raise. They return `None` or `{}` when a field is missing or has the wrong type, because hostile input must never crash the proxy. Note that `params` returns `{}` for array params as well.
+
+**Step 5: The strictness helpers (lines 82–97).**
+- `_reject_duplicates` is passed to `json.loads` as `object_pairs_hook`: Python hands it each object's key/value pairs *before* building the dict, so it can see a key twice. Plain `json.loads` silently keeps the last one.
+- `_reject_constant` is passed as `parse_constant`, which Python calls for `NaN`, `Infinity` and `-Infinity`: values that aren't valid JSON but that Python accepts.
+- `_is_valid_id` contains the classic trap: in Python `bool` is a subclass of `int`, so `isinstance(True, int)` is `True`. `true` must not count as an id, so it is excluded explicitly.
+
+**Step 6: `parse()`, line by line (lines 100–143).** This is the heart of the file. Follow the checks in the order they run:
+
+| Order | Check | Rejected with |
+|---|---|---|
+| 1 | Size over 16 MiB (before decoding anything) | `INVALID_REQUEST` |
+| 2 | Not UTF-8, not JSON, too deeply nested (`RecursionError`), duplicate key, `NaN` | `PARSE_ERROR` |
+| 3 | A JSON array (a batch: removed from MCP, and one message must mean one decision) | `INVALID_REQUEST` |
+| 4 | Not a JSON object, or no `"jsonrpc": "2.0"` | `INVALID_REQUEST` |
+| 5 | Has `method`: must be a string; `params` must be an object or array; no `id` means a notification; an `id` must be a string or integer | `INVALID_REQUEST` |
+| 6 | No `method`: a response needs exactly one of `result` or `error`; its `id` may be `null` | `INVALID_REQUEST` |
+
+`strict=False` skips only the duplicate-key and `NaN` checks. It exists so the Lab can show the parser-differential attack succeeding, and is never used in production.
+
+**Step 7: `encode()` (lines 146–148).** Compact JSON (`separators=(",", ":")`), real UTF-8 rather than `\u` escapes (`ensure_ascii=False`), and a trailing newline because stdio messages are one per line. It is used only for messages Ledgerline **builds or changes** (a block, a `Replace`, its own requests), never to re-forward a message unchanged.
+
+**Step 8: Two kinds of error answer (lines 151–166).**
+- `error_response` is a **protocol error**: the message itself was malformed or not allowed. The client's library usually raises it as an exception.
+- `tool_error_result` is a **tool-level error**: a well-formed `tools/call` that Ledgerline refused. It is a normal result with `isError: true`, so the model *reads* the explanation ("Blocked by Ledgerline: …") and can tell the user, instead of the connection failing. On 2026-07-28 requests it also adds `resultType: "complete"`, which that protocol version requires.
+
+**Step 9: The 2026-07-28 envelope helpers (lines 169–205).** Modern requests carry a per-request envelope in `params._meta`, under keys that start with `io.modelcontextprotocol/`.
+- `is_modern(message)`: does this request carry the envelope?
+- `client_name(request)`: the calling app, such as `"claude-code 2.1.0"`, from the envelope, or from `initialize` on the legacy protocol. The ledger records it as the `agent`.
+- `envelope(message)`: copies *only* the envelope keys. The pin check uses it so its own `tools/list` re-check looks like the client's request to the server. Other `_meta` keys (such as a progress token) belong to that one request and are not copied.
+
+**Step 10: Where each piece is used.** This is how the file connects to the rest:
+
+| Function | Used in |
+|---|---|
+| `parse` | `proxy/stdio.py`, `proxy/http.py`, `proxy/bridge.py`, and `proxy/interceptor.py` (re-parsing after a `Replace`) |
+| `encode` | the same four proxy modules, for messages Ledgerline builds or changes |
+| `error_response` | the three transports (unreadable input), `pin/interceptor.py` (a `tools/call` without a name) |
+| `tool_error_result` | `pin/interceptor.py`, `policy/interceptor.py`, `ledger/interceptor.py`, `proxy/bridge.py` (every "Blocked by Ledgerline" message) |
+| `client_name` | `ledger/interceptor.py` (the `agent` field), `policy/interceptor.py` (the agent the rules see) |
+| `envelope` | `pin/interceptor.py` (the pre-call `tools/list` re-check) |
+
+**Step 11: Try it.** Run this from the project folder and match each line of output to a row of the Step 6 table:
+
+```bash
+uv run python -c '
+from ledgerline.jsonrpc import parse, ParseError
+for raw in [
+    b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}",
+    b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}",
+    b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}",
+    b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"a\",\"method\":\"b\"}",
+    b"{\"jsonrpc\":\"2.0\",\"id\":true,\"method\":\"tools/list\"}",
+    b"[{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"x\"}]",
+    b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":NaN}",
+]:
+    try:
+        m = parse(raw); print("OK  ", m.kind.name, m.id, m.method)
+    except ParseError as e:
+        print("FAIL", e.code, e)
+'
+```
+
+You should see:
+
+```text
+OK   REQUEST 1 tools/list
+OK   NOTIFICATION None notifications/initialized
+OK   RESPONSE 1 None
+FAIL -32700 duplicate key 'method'
+FAIL -32600 request id must be a string or integer
+FAIL -32600 JSON-RPC batches are not supported
+FAIL -32700 NaN is not valid JSON
+```
+
+Then see the two kinds of error answer side by side, for a modern and a legacy request:
+
+```bash
+uv run python -c '
+from ledgerline.jsonrpc import parse, tool_error_result, client_name
+modern = parse(b"{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"add\",\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\",\"io.modelcontextprotocol/clientInfo\":{\"name\":\"claude-code\",\"version\":\"2.1.0\"}}}}")
+legacy = parse(b"{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"tools/call\",\"params\":{\"name\":\"add\"}}")
+print(client_name(modern), "|", client_name(legacy))
+print(tool_error_result(modern, "Blocked"))
+print(tool_error_result(legacy, "Blocked"))
+'
+```
+
+The modern answer has `resultType: "complete"` and the legacy one doesn't, and `client_name` finds the app only where the request names it.
+
+To watch `parse` work, put `breakpoint()` as the first line of `parse` and run `uv run pytest tests/test_jsonrpc.py -s -x`. Step with `n` and print `body` with `p body` (section 8.2). Remove the `breakpoint()` afterwards.
+
+<details>
+<summary>Answers to the Stage 1 check questions</summary>
+
+<br>
+
+- **Why does `parse` keep `raw`?** So that a message no check changes is forwarded byte for byte. Re-encoding `body` would change spacing, number formats and escapes (section 2.3), and the server would no longer receive what the client sent.
+- **Why is `True` not a valid id?** JSON-RPC ids are strings or integers. Python treats `bool` as a kind of `int`, so without the explicit check, `"id": true` would slip through as the id `1`, and replies could be matched to the wrong request.
+- **`error_response` or `tool_error_result`?** `error_response` when the message itself is unusable (unparseable, malformed, or a `tools/call` with no tool name): a protocol error. `tool_error_result` when a valid tool call is refused by a check: the model reads the reason and carries on.
+
+</details>
+
+</details>
+
 ### Stage 2: The seam (30 min)
 2. [proxy/interceptor.py](../src/ledgerline/proxy/interceptor.py): `Forward`/`Replace`/`Block`, `Interceptor`, `Chain._run`, `Upstream`.
 3. [proxy/events.py](../src/ledgerline/proxy/events.py): control names, `ProxyEvents`.
