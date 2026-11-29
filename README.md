@@ -63,7 +63,7 @@ The agent is a deterministic stand-in for a hijacked model: it always obeys hidd
 
 <table>
 <tr>
-<td width="50%"><img src="docs/assets/lab-catalog.png" alt="Lab home page in dark theme: a serif headline beside a looping attack map"></td>
+<td width="50%"><img src="docs/assets/lab-catalog.png" alt="Lab home page in dark theme: the headline beside the attack map, above the table of attacks"></td>
 <td width="50%"><img src="docs/assets/lab-coverage.png" alt="Coverage matrix: which control stops which attack, measured by replaying each attack with one control switched off"></td>
 </tr>
 <tr>

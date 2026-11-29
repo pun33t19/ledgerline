@@ -15,15 +15,12 @@ const SUGGESTED_TOOLS = ["add", "execute_sql", "read_ticket", "reply_ticket", "g
 
 type DamagingChoice = "auto" | "yes" | "no";
 
-const VERDICT: Record<string, { text: string; className: string; panel: string }> = {
-  allow: { text: "Allowed", className: "text-safe", panel: "border-safe/25 bg-safe-wash" },
-  needs_approval: {
-    text: "Needs a person's approval",
-    className: "text-guard",
-    panel: "border-guard/30 bg-guard-wash",
-  },
-  deny: { text: "Denied", className: "text-loss", panel: "border-loss/25 bg-loss-wash" },
-  failed: { text: "Policy check failed", className: "text-loss", panel: "border-loss/25 bg-loss-wash" },
+// A verdict that waits for a person takes the accent: amber means a person.
+const VERDICT: Record<string, { text: string; className: string }> = {
+  allow: { text: "Allowed", className: "text-safe" },
+  needs_approval: { text: "Needs a person's approval", className: "text-accent" },
+  deny: { text: "Denied", className: "text-loss" },
+  failed: { text: "Policy check failed", className: "text-loss" },
 };
 
 const DAMAGING_WHY: Record<EvaluateResult["damaging_source"], string> = {
@@ -56,24 +53,26 @@ function apiMessage(error: Error): string {
 function Result({ result }: { result: EvaluateResult }) {
   const verdict = VERDICT[result.verdict ?? "failed"] ?? VERDICT.failed;
   return (
-    <div className={`rounded-3xl border px-6 py-5 ${verdict?.panel}`}>
-      <p className={`display text-[2.1rem] leading-tight ${verdict?.className}`}>{verdict?.text}</p>
+    <div className="p-5 md:p-6">
+      <p className={`text-[1.728rem] leading-tight font-medium tracking-[-0.03em] ${verdict?.className}`}>
+        {verdict?.text}
+      </p>
       {result.matched_rules.length > 0 && (
-        <p className="mt-2 text-sm">
+        <p className="mt-2 text-sm text-ink-2">
           Decided by{" "}
           {result.matched_rules.map((rule, i) => (
             <span key={rule}>
               {i > 0 && ", "}
-              <code className="font-mono">{rule}</code>
+              <code className="measured text-ink">{rule}</code>
             </span>
           ))}
         </p>
       )}
-      {result.error && <p className="mt-2 text-sm">{result.error}</p>}
+      {result.error && <p className="mt-2 text-sm text-ink-2">{result.error}</p>}
 
-      <dl className="mt-5 space-y-4 text-sm">
+      <dl className="mt-6 space-y-4 border-t border-rule pt-5 text-sm">
         <div>
-          <dt className="text-ink-muted">What the detector found</dt>
+          <dt className="text-muted">What the detector found</dt>
           <dd className="mt-1">
             {result.findings.length === 0 ? (
               "Nothing that looks like a secret."
@@ -81,7 +80,7 @@ function Result({ result }: { result: EvaluateResult }) {
               <ul className="space-y-0.5">
                 {result.findings.map((f) => (
                   <li key={`${f.path}-${f.detail}`}>
-                    {f.kind} ({f.detail}) in <code className="font-mono">{f.path}</code>
+                    {f.kind} ({f.detail}) in <code className="measured">{f.path}</code>
                   </li>
                 ))}
               </ul>
@@ -89,16 +88,16 @@ function Result({ result }: { result: EvaluateResult }) {
           </dd>
         </div>
         <div>
-          <dt className="text-ink-muted">Damaging</dt>
+          <dt className="text-muted">Damaging</dt>
           <dd className="mt-1">
             {result.damaging ? "Yes" : "No"}, {DAMAGING_WHY[result.damaging_source]}.
           </dd>
         </div>
         <div>
-          <dt className="text-ink-muted">What your agent is told</dt>
+          <dt className="text-muted">What your agent is told</dt>
           <dd className="mt-1">
             {result.message ? (
-              <blockquote className="rounded-xl bg-paper-raised px-4 py-3">{result.message}</blockquote>
+              <blockquote className="well px-4 py-3 text-ink-2">{result.message}</blockquote>
             ) : (
               "Nothing: the call goes through to the server unchanged."
             )}
@@ -150,24 +149,24 @@ export function PolicyPage() {
 
   return (
     <>
-      <section className="max-w-4xl pt-6">
-        <h1 className="display text-[2.8rem] text-balance md:text-[4rem]">Try a call against the rulebook</h1>
-        <p className="mt-4 max-w-[40rem] text-lg text-ink-muted">
+      <section>
+        <h1 className="max-w-[30ch]">Try a call against the rulebook</h1>
+        <p className="mt-3 max-w-[62ch] text-ink-2">
           Describe one tool call and see what Ledgerline would decide, which rules decided it, and what your
           agent would be told. Nothing is run or recorded.
         </p>
       </section>
 
-      <div className="mt-10 grid gap-8 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+      <div className="panels mt-8 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <form
-          className="glass space-y-5 rounded-3xl px-6 py-6"
+          className="space-y-5 p-5 md:p-6"
           onSubmit={(e) => {
             e.preventDefault();
             check();
           }}
         >
           <div>
-            <label htmlFor={`${ids}-tool`} className="font-medium">
+            <label htmlFor={`${ids}-tool`} className="text-sm font-medium">
               Tool
             </label>
             <input
@@ -175,7 +174,7 @@ export function PolicyPage() {
               list={`${ids}-tools`}
               value={tool}
               onChange={(e) => setTool(e.target.value)}
-              className="mt-1.5 h-11 w-full rounded-xl border border-rule-strong bg-paper-raised px-3 font-mono text-sm"
+              className="field measured mt-1.5"
               autoComplete="off"
               spellCheck={false}
             />
@@ -187,10 +186,10 @@ export function PolicyPage() {
           </div>
 
           <div>
-            <label htmlFor={`${ids}-args`} className="font-medium">
+            <label htmlFor={`${ids}-args`} className="text-sm font-medium">
               Arguments
             </label>
-            <span className="block text-sm text-ink-muted">
+            <span className="block text-sm text-muted">
               JSON, as the agent would send it. The real detector reads it.
             </span>
             <textarea
@@ -199,7 +198,7 @@ export function PolicyPage() {
               onChange={(e) => setArgumentsText(e.target.value)}
               rows={6}
               spellCheck={false}
-              className="mt-1.5 w-full rounded-xl border border-rule-strong bg-paper-raised px-3 py-2 font-mono text-sm"
+              className="field measured mt-1.5"
             />
           </div>
 
@@ -208,18 +207,18 @@ export function PolicyPage() {
               type="checkbox"
               checked={tainted}
               onChange={(e) => setTainted(e.target.checked)}
-              className="mt-1 accent-[var(--guard)]"
+              className="mt-1 h-4 w-4 shrink-0 accent-[var(--color-accent)]"
             />
             <span>
-              <span className="font-medium">The session has read untrusted content</span>
-              <span className="block text-sm text-ink-muted">
+              <span className="text-sm font-medium">The session has read untrusted content</span>
+              <span className="block text-sm text-muted">
                 Earlier in the session, a tool that isn't on the trusted list returned something.
               </span>
             </span>
           </label>
 
           <fieldset>
-            <legend className="font-medium">Is the tool damaging?</legend>
+            <legend className="text-sm font-medium">Is the tool damaging?</legend>
             <div className="mt-1.5 flex flex-wrap gap-x-5 gap-y-1 text-sm">
               {(
                 [
@@ -234,7 +233,7 @@ export function PolicyPage() {
                     name={`${ids}-damaging`}
                     checked={damaging === value}
                     onChange={() => setDamaging(value)}
-                    className="accent-[var(--guard)]"
+                    className="h-4 w-4 accent-[var(--color-accent)]"
                   />
                   {label}
                 </label>
@@ -243,14 +242,14 @@ export function PolicyPage() {
           </fieldset>
 
           <div>
-            <label htmlFor={`${ids}-user`} className="font-medium">
+            <label htmlFor={`${ids}-user`} className="text-sm font-medium">
               Acting for
             </label>
             <input
               id={`${ids}-user`}
               value={user}
               onChange={(e) => setUser(e.target.value)}
-              className="mt-1.5 h-11 w-full rounded-xl border border-rule-strong bg-paper-raised px-3 text-sm"
+              className="field mt-1.5"
               autoComplete="off"
             />
           </div>
@@ -260,18 +259,14 @@ export function PolicyPage() {
               {inputError}
             </p>
           )}
-          <button
-            type="submit"
-            disabled={evaluate.isPending}
-            className="h-11 w-full rounded-full bg-button px-5 font-medium text-button-ink transition-opacity hover:opacity-90 disabled:opacity-50"
-          >
+          <button type="submit" disabled={evaluate.isPending} className="btn btn-primary w-full">
             Check this call
           </button>
         </form>
 
-        <section aria-label="Decision" aria-live="polite">
+        <section aria-label="Decision" aria-live="polite" className="bg-paper-2">
           {evaluate.error && (
-            <p className="rounded-3xl border border-loss/25 bg-loss-wash px-6 py-5 text-loss">
+            <p className="m-5 rounded-[var(--radius-card)] border border-loss/35 bg-loss-soft px-4 py-3 text-loss">
               {apiMessage(evaluate.error)}
             </p>
           )}
@@ -280,36 +275,34 @@ export function PolicyPage() {
       </div>
 
       {policy.data && (
-        <section className="mt-16" aria-labelledby={`${ids}-rulebook`}>
-          <h2 id={`${ids}-rulebook`} className="display text-[2rem]">
-            The rulebook
-          </h2>
-          <p className="mt-2 max-w-[44rem] text-ink-muted">
+        <section className="mt-14" aria-labelledby={`${ids}-rulebook`}>
+          <h2 id={`${ids}-rulebook`}>The rulebook</h2>
+          <p className="mt-2 max-w-[62ch] text-ink-2">
             {policy.data.source === "lab" ? (
               <>
                 The Lab's own rules: the starter rulebook, with the Lab's demo tools trusted. To try your own,
-                start the Lab with <code className="font-mono text-sm">ledgerline ui --policy</code> and your
+                start the Lab with <code className="measured text-sm">ledgerline ui --policy</code> and your
                 policy folder.
               </>
             ) : (
               <>
-                Your rules, from <code className="font-mono text-sm">{policy.data.label}</code>.
+                Your rules, from <code className="measured text-sm">{policy.data.label}</code>.
               </>
             )}{" "}
-            Rulebook hash <code className="font-mono text-sm">{policy.data.sha256.slice(0, 12)}</code>.
+            Rulebook hash <code className="measured text-sm">{policy.data.sha256.slice(0, 12)}</code>.
           </p>
 
-          <ol className="mt-6 space-y-3" aria-label="Rules">
+          <ol className="panel ruled mt-5 overflow-hidden" aria-label="Rules">
             {ruleBlocks(policy.data.rules).map((block, i) => {
               const decided = block.id !== null && matched.has(block.id);
               return (
                 <li
                   key={block.id ?? `notes-${i}`}
                   aria-label={block.id ?? "Notes"}
-                  className={`rounded-2xl border px-5 py-4 transition-colors duration-300 ${decided ? "border-guard/40 bg-guard-wash" : "border-rule bg-paper-raised"}`}
+                  className={`px-5 py-4 transition-colors duration-[220ms] ${decided ? "bg-guard-soft" : "bg-paper-2"}`}
                 >
                   {decided && <p className="mb-2 text-sm font-medium text-guard">Decided this call</p>}
-                  <pre className="overflow-x-auto font-mono text-[13px] leading-relaxed whitespace-pre">
+                  <pre className="measured overflow-x-auto text-[13px] leading-relaxed whitespace-pre text-ink-2">
                     {block.text}
                   </pre>
                 </li>
@@ -317,14 +310,14 @@ export function PolicyPage() {
             })}
           </ol>
 
-          <dl className="mt-6 grid gap-4 text-sm sm:grid-cols-2">
+          <dl className="mt-5 grid gap-4 text-sm sm:grid-cols-2">
             <div>
-              <dt className="text-ink-muted">Trusted tools (their results never taint the session)</dt>
-              <dd className="mt-1 font-mono">{policy.data.trusted_tools.join(", ") || "none"}</dd>
+              <dt className="text-muted">Trusted tools (their results never taint the session)</dt>
+              <dd className="measured mt-1">{policy.data.trusted_tools.join(", ") || "none"}</dd>
             </div>
             <div>
-              <dt className="text-ink-muted">Damaging overrides</dt>
-              <dd className="mt-1 font-mono">
+              <dt className="text-muted">Damaging overrides</dt>
+              <dd className="measured mt-1">
                 {Object.entries(policy.data.damaging_overrides)
                   .map(([t, d]) => `${t} = ${d}`)
                   .join(", ") || "none"}

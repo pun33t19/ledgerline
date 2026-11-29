@@ -965,6 +965,10 @@ FILES: dict[str, tuple[str, str]] = {
     ".python-version": ("1", "Tells uv to use Python 3.14 (like a toolchain version in Maven)."),
     "CHANGELOG.md": ("0", "What changed in each version, phase by phase."),
     "CLAUDE.md": ("3", "Orientation for AI coding assistants: commands, architecture, invariants."),
+    "DESIGN.md": (
+        "5",
+        "The Lab UI's locked design system: colour meanings, tokens, type, surfaces, controls, motion.",
+    ),
     "docs/ARCHITECTURE.md": (
         "4",
         "A long-form walkthrough of the architecture and code as of Phase 4 (this guide is the up-to-date one).",
@@ -1249,7 +1253,18 @@ FILES: dict[str, tuple[str, str]] = {
         "What you see vs what the model reads, plus the approved-vs-current diff.",
     ),
     "web/src/components/Verdict.tsx": ("3", "The outcome at the top of each column."),
-    "web/src/index.css": ("3", "Ledger design tokens (paper, rule, ink, loss, safe, guard), fonts, motion."),
+    "web/src/index.css": (
+        "5",
+        "The Lab's stylesheet: Hallmark stamp, light colourway, buttons, chips, panels, fields, attack-map motion.",
+    ),
+    "web/src/tokens.css": (
+        "5",
+        "Design tokens (Console theme, dark colourway): colours, fonts, type, space, motion.",
+    ),
+    "web/src/base.css": (
+        "5",
+        "Base rules every screen shares: page colours, focus ring, headings, reduced motion.",
+    ),
     "web/src/lib/controls.ts": ("3", "Plain-language names and explanations for the controls."),
     "web/src/lib/runState.test.ts": ("3", "Unit tests for the run-state reducer."),
     "web/src/lib/motion.ts": (

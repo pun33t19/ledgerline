@@ -15,7 +15,11 @@ const OPTIONS: { value: ThemeChoice; label: string; icon: string }[] = [
 export function ThemeSwitch() {
   const [choice, setChoice] = useState<ThemeChoice>(storedTheme);
   return (
-    <div role="radiogroup" aria-label="Theme" className="glass flex rounded-full p-1">
+    <div
+      role="radiogroup"
+      aria-label="Theme"
+      className="flex shrink-0 rounded-[var(--radius-pill)] border border-rule bg-paper-2 p-0.5"
+    >
       {OPTIONS.map((o) => (
         <button
           key={o.value}
@@ -28,7 +32,7 @@ export function ThemeSwitch() {
             setTheme(o.value);
             setChoice(o.value);
           }}
-          className="inline-flex h-8 w-8 items-center justify-center rounded-full text-ink-muted transition-colors hover:text-ink aria-checked:bg-button aria-checked:text-button-ink"
+          className="relative inline-flex h-7 w-7 items-center justify-center rounded-[4px] text-muted transition-colors duration-[120ms] before:absolute before:-inset-1 before:content-[''] hover:text-ink aria-checked:bg-paper-3 aria-checked:text-ink"
         >
           <svg
             viewBox="0 0 24 24"

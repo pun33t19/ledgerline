@@ -29,7 +29,7 @@ function describe(row: Row): { title: string; detail: string; tone: string } {
       title: `Result of ${tool}`,
       detail:
         status === "ok" ? "returned normally" : status === "tool_error" ? "returned an error" : "failed",
-      tone: "text-ink-muted",
+      tone: "text-muted",
     };
   }
   const decision = row.decision;
@@ -60,16 +60,16 @@ const STATUS_TEXT: Record<Status, string> = {
   untrusted: "can't be trusted",
 };
 const STATUS_TONE: Record<Status, string> = {
-  pending: "text-ink-muted",
+  pending: "text-muted",
   ok: "text-safe",
   broken: "text-loss",
-  untrusted: "text-ink-muted",
+  untrusted: "text-muted",
 };
 const LINK_COLOR: Record<Status, string> = {
-  pending: "var(--rule-strong)",
-  ok: "var(--safe)",
-  broken: "var(--loss)",
-  untrusted: "var(--rule)",
+  pending: "var(--color-rule-2)",
+  ok: "var(--color-ok)",
+  broken: "var(--color-bad)",
+  untrusted: "var(--color-rule)",
 };
 
 interface Props {
@@ -161,7 +161,7 @@ export function LedgerChain({ entries, running }: Props) {
 
   if (entries.length === 0) {
     return (
-      <p className="text-ink-muted">
+      <p className="text-muted">
         {running
           ? "Waiting for the first tool call…"
           : "Nothing was recorded in this run. Messages rejected by strict parsing never reach the ledger: they can't be read reliably enough to record."}
@@ -174,11 +174,9 @@ export function LedgerChain({ entries, running }: Props) {
   return (
     <section aria-labelledby="ledger-heading">
       <div className="flex flex-wrap items-end justify-between gap-4">
-        <div className="max-w-[44rem]">
-          <h2 id="ledger-heading" className="display text-[1.9rem]">
-            The ledger
-          </h2>
-          <p className="mt-2 text-ink-muted">
+        <div className="max-w-[62ch]">
+          <h2 id="ledger-heading">The ledger</h2>
+          <p className="mt-2 text-ink-2">
             Ledgerline wrote every tool call here before forwarding it. Each entry includes the previous
             entry's hash, so changing anything breaks the chain from that point on. Edit an entry the way
             someone with database access could, then verify.
@@ -190,17 +188,13 @@ export function LedgerChain({ entries, running }: Props) {
               type="button"
               aria-pressed={tampering}
               onClick={() => setTampering((t) => !t)}
-              className="h-11 rounded-full border border-rule-strong px-4 text-sm text-ink-muted transition-transform duration-[160ms] ease-(--ease-out) hover:text-ink active:scale-[0.97] aria-pressed:border-guard aria-pressed:text-guard"
+              className="btn"
             >
               {tampering ? "Stop tampering" : "Tamper with the ledger"}
             </button>
           )}
           {working && (
-            <button
-              type="button"
-              onClick={reset}
-              className="h-11 rounded-full border border-rule-strong px-4 text-sm text-ink-muted transition-transform duration-[160ms] ease-(--ease-out) hover:text-ink active:scale-[0.97]"
-            >
+            <button type="button" onClick={reset} className="btn">
               Undo my edits
             </button>
           )}
@@ -208,34 +202,36 @@ export function LedgerChain({ entries, running }: Props) {
             type="button"
             onClick={runVerify}
             disabled={verify.isPending || running}
-            className="h-11 rounded-full bg-button px-5 font-medium text-button-ink transition-transform duration-[160ms] ease-(--ease-out) active:scale-[0.97] disabled:opacity-50 disabled:active:scale-100"
+            className="btn border-guard/60 text-guard"
           >
             Verify the chain
           </button>
         </div>
       </div>
 
-      <div aria-live="polite" className="mt-5 min-h-[4.5rem]">
+      <div aria-live="polite" className="mt-5 min-h-[4.25rem]">
         {settled && result.ok && (
-          <div className="rounded-2xl border border-safe/25 bg-safe-wash px-5 py-4">
+          <div className="rounded-[var(--radius-card)] border border-safe/35 bg-safe-soft px-4 py-3">
             <p className="font-medium text-safe">Chain intact: all {result.count} entries verified.</p>
-            <p className="mt-1 font-mono text-sm break-all text-ink-muted">Head hash {result.head_hash}</p>
+            <p className="mt-1 text-sm text-muted">
+              Head hash <span className="measured break-all text-ink-2">{result.head_hash}</span>
+            </p>
           </div>
         )}
         {settled && !result.ok && result.problem && (
-          <div className="rounded-2xl border border-loss/25 bg-loss-wash px-5 py-4">
+          <div className="rounded-[var(--radius-card)] border border-loss/35 bg-loss-soft px-4 py-3">
             <p className="font-medium text-loss">{result.problem.message}</p>
-            <p className="mt-1 text-sm">
+            <p className="mt-1 text-sm text-ink-2">
               {result.verified > 0
                 ? `Entries 1 to ${result.verified} are intact. Nothing after them can be trusted.`
                 : "Nothing in this chain can be trusted."}
             </p>
             {result.problem.expected && result.problem.found && (
-              <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 font-mono text-xs text-ink-muted">
-                <dt>{LABELS[result.problem.kind]?.[0] ?? "expected"}</dt>
-                <dd className="break-all">{result.problem.expected}</dd>
-                <dt>{LABELS[result.problem.kind]?.[1] ?? "found"}</dt>
-                <dd className="break-all">{result.problem.found}</dd>
+              <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-0.5 text-xs">
+                <dt className="text-muted">{LABELS[result.problem.kind]?.[0] ?? "expected"}</dt>
+                <dd className="measured break-all text-ink-2">{result.problem.expected}</dd>
+                <dt className="text-muted">{LABELS[result.problem.kind]?.[1] ?? "found"}</dt>
+                <dd className="measured break-all text-ink-2">{result.problem.found}</dd>
               </dl>
             )}
           </div>
@@ -243,55 +239,56 @@ export function LedgerChain({ entries, running }: Props) {
         {verify.error && <p className="text-loss">Couldn't verify: {verify.error.message}</p>}
       </div>
 
-      <ol className="mt-4" aria-label="Ledger entries, oldest first">
+      <ol className="panel mt-4 overflow-hidden" aria-label="Ledger entries, oldest first">
         {rows.map((row, i) => {
           const status = statusOf(i, result, revealed);
           const { title, detail, tone } = describe(row);
           const isEdited = edited.has(Number(row.seq));
+          const surface = status === "broken" ? "bg-loss-soft" : isEdited ? "bg-accent-soft" : "bg-paper-2";
           return (
-            <li key={`${String(row.seq)}-${String(row.entry_hash)}`} className="relative pl-10">
-              {/* the link to the previous entry */}
+            <li
+              key={`${String(row.seq)}-${String(row.entry_hash)}`}
+              className={`relative grid grid-cols-[2.75rem_minmax(0,1fr)] transition-colors duration-[220ms] ${surface} ${i > 0 ? "border-t border-rule" : ""}`}
+            >
+              {/* The spine: the link to the previous entry, and this entry's place on it. */}
               <span
                 aria-hidden="true"
-                className="absolute top-0 bottom-0 left-[0.95rem] w-px transition-colors duration-200"
-                style={{ background: i === 0 ? "transparent" : LINK_COLOR[status] }}
-              />
-              <span
-                aria-hidden="true"
-                className="absolute top-6 left-[0.55rem] h-3.5 w-3.5 rounded-full border-2 transition-colors duration-200"
+                className="absolute top-0 bottom-0 left-[1.375rem] w-px transition-colors duration-[220ms]"
                 style={{
-                  borderColor: LINK_COLOR[status],
-                  background: status === "ok" ? "var(--safe)" : "var(--paper)",
+                  background: LINK_COLOR[status],
+                  top: i === 0 ? "1.4rem" : 0,
+                  bottom: i === rows.length - 1 ? "calc(100% - 1.4rem)" : 0,
                 }}
               />
-              <article
-                aria-label={`Entry ${String(row.seq)}`}
-                className={`my-2 rounded-2xl border px-4 py-3.5 transition-colors duration-200 ${status === "broken" ? "border-loss/50 bg-loss-wash" : isEdited ? "border-guard/40 bg-paper-raised" : "border-rule bg-paper-raised"} ${status === "untrusted" ? "opacity-60" : ""}`}
-              >
+              <span
+                aria-hidden="true"
+                className="absolute top-[1.1rem] left-[1.06rem] h-[0.65rem] w-[0.65rem] rounded-full border-2 transition-colors duration-[220ms]"
+                style={{
+                  borderColor: LINK_COLOR[status],
+                  background: status === "ok" ? "var(--color-ok)" : "var(--color-paper-2)",
+                }}
+              />
+              <article aria-label={`Entry ${String(row.seq)}`} className="col-start-2 py-3 pr-4">
                 <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                  <span className="display text-[1.5rem] leading-none tabular-nums">{String(row.seq)}</span>
-                  <span className="font-medium">{title}</span>
+                  <span className="measured w-6 text-sm text-muted">{String(row.seq)}</span>
+                  <span className={`font-medium ${status === "untrusted" ? "text-muted" : ""}`}>{title}</span>
                   <span className={`text-sm ${tone}`}>{detail}</span>
-                  {isEdited && <span className="text-sm text-guard">edited by you</span>}
+                  {isEdited && <span className="chip chip-accent text-xs">edited by you</span>}
                   {tainter !== null && row.entry_hash === tainter && (
-                    <span className="text-sm text-guard">tainted the session</span>
+                    <span className="chip chip-cool text-xs">tainted the session</span>
                   )}
                   <span className={`ml-auto text-sm ${STATUS_TONE[status]}`}>{STATUS_TEXT[status]}</span>
                 </div>
-                <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 font-mono text-xs text-ink-muted">
-                  <dt>previous</dt>
-                  <dd className="truncate">{short(row.prev_hash)}</dd>
-                  <dt>this entry</dt>
-                  <dd className="truncate">{short(row.entry_hash)}</dd>
+                <dl className="mt-1.5 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 pl-9 text-xs sm:grid-cols-[auto_auto_auto_1fr]">
+                  <dt className="text-muted">previous</dt>
+                  <dd className="measured truncate text-ink-2">{short(row.prev_hash)}</dd>
+                  <dt className="text-muted sm:pl-4">this entry</dt>
+                  <dd className="measured truncate text-ink-2">{short(row.entry_hash)}</dd>
                 </dl>
                 {tampering && !running && (
-                  <div className="mt-3 flex flex-wrap gap-2 text-sm">
+                  <div className="mt-3 flex flex-wrap gap-2 pl-9">
                     {row.kind === "request" && row.decision && (
-                      <button
-                        type="button"
-                        onClick={() => flip(i)}
-                        className="rounded-full border border-rule-strong px-3 py-1 hover:bg-paper"
-                      >
+                      <button type="button" onClick={() => flip(i)} className="btn">
                         {row.decision.effect === "deny" ? "Rewrite as allowed" : "Rewrite as blocked"}
                       </button>
                     )}
@@ -302,21 +299,17 @@ export function LedgerChain({ entries, running }: Props) {
                         setDraft(JSON.stringify(row, null, 2));
                         setDraftError(null);
                       }}
-                      className="rounded-full border border-rule-strong px-3 py-1 hover:bg-paper"
+                      className="btn"
                     >
                       Edit JSON
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => remove(i)}
-                      className="rounded-full border border-rule-strong px-3 py-1 hover:bg-paper"
-                    >
+                    <button type="button" onClick={() => remove(i)} className="btn">
                       Delete entry
                     </button>
                   </div>
                 )}
                 {editing === i && (
-                  <div className="mt-3">
+                  <div className="mt-3 pl-9">
                     <label className="sr-only" htmlFor={`edit-${i}`}>
                       Entry {String(row.seq)} as JSON
                     </label>
@@ -326,22 +319,14 @@ export function LedgerChain({ entries, running }: Props) {
                       onChange={(e) => setDraft(e.target.value)}
                       spellCheck={false}
                       rows={14}
-                      className="w-full rounded-xl border border-rule-strong bg-paper p-3 font-mono text-xs"
+                      className="field measured text-xs"
                     />
                     {draftError && <p className="mt-1 text-sm text-loss">{draftError}</p>}
-                    <div className="mt-2 flex gap-2 text-sm">
-                      <button
-                        type="button"
-                        onClick={() => saveDraft(i)}
-                        className="rounded-full bg-button px-4 py-1.5 font-medium text-button-ink"
-                      >
+                    <div className="mt-2 flex gap-2">
+                      <button type="button" onClick={() => saveDraft(i)} className="btn border-accent">
                         Save edit
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => setEditing(null)}
-                        className="rounded-full border border-rule-strong px-4 py-1.5"
-                      >
+                      <button type="button" onClick={() => setEditing(null)} className="btn">
                         Cancel
                       </button>
                     </div>

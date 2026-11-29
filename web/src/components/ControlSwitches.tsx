@@ -11,7 +11,7 @@ interface Props {
 export function ControlSwitches({ value, onChange, relevant = [] }: Props) {
   return (
     <fieldset>
-      <legend className="display mb-4 text-[1.7rem]">Ledgerline's controls</legend>
+      <legend className="mb-4 text-[1.2rem] font-medium tracking-[-0.02em]">Ledgerline's controls</legend>
       <ul className="space-y-4">
         {CONTROLS.map((control) => {
           const id = `control-${control.key}`;
@@ -22,14 +22,14 @@ export function ControlSwitches({ value, onChange, relevant = [] }: Props) {
                 id={id}
                 checked={value[control.key] ?? true}
                 onCheckedChange={(checked) => onChange({ ...value, [control.key]: checked })}
-                className="relative mt-0.5 h-6 w-10 shrink-0 rounded-full border border-rule-strong bg-paper-raised transition-colors data-[state=checked]:border-transparent data-[state=checked]:bg-button"
+                className="relative mt-0.5 h-5 w-9 shrink-0 cursor-pointer rounded-full border border-muted bg-paper-3 transition-colors duration-[120ms] before:absolute before:-inset-3 before:content-[''] data-[state=checked]:border-accent data-[state=checked]:bg-accent"
               >
-                <Switch.Thumb className="block h-4 w-4 translate-x-1 rounded-full bg-ink-muted transition-transform data-[state=checked]:translate-x-[1.15rem] data-[state=checked]:bg-button-ink" />
+                <Switch.Thumb className="block h-3.5 w-3.5 translate-x-[3px] rounded-full bg-muted transition-transform duration-[120ms] data-[state=checked]:translate-x-[17px] data-[state=checked]:bg-accent-ink" />
               </Switch.Root>
               <label htmlFor={id} className="max-w-prose cursor-pointer">
-                <span className="font-medium">{control.name}</span>
-                {matters && <span className="ml-2 text-sm text-guard">matters here</span>}
-                <span className="block text-sm text-ink-muted">{control.explain}</span>
+                <span className="text-sm font-medium">{control.name}</span>
+                {matters && <span className="chip chip-cool ml-2 align-middle text-xs">matters here</span>}
+                <span className="mt-0.5 block text-sm text-muted">{control.explain}</span>
               </label>
             </li>
           );

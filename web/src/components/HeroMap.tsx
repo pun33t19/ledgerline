@@ -4,7 +4,8 @@ import { usePrefersReducedMotion } from "../lib/motion";
 import type { Beat } from "../lib/story";
 import { StageWorld } from "./AttackStage";
 
-// A short, looping illustration for the landing page: the same attack without and with Ledgerline.
+// A short illustration for the landing page: the same attack without and with Ledgerline.
+// It plays once and stops on the protected side's last beat; the page offers a replay.
 const LOOP: { mode: Mode; beats: Beat[] }[] = [
   {
     mode: "unprotected",
@@ -52,15 +53,17 @@ export function HeroMap() {
     return () => observer.disconnect();
   }, []);
 
+  // Walk through both stories in turn, pausing on each one's last beat, then stop.
+  const total = LOOP.reduce((n, s) => n + s.beats.length + 1, 0);
+  const finished = tick >= total - 1;
   useEffect(() => {
-    if (reduced) return;
+    if (reduced || finished) return;
+    // Ticks until the last beat; reaching it flips `finished`, which clears the interval.
     const timer = window.setInterval(() => setTick((t) => t + 1), STEP_MS);
     return () => window.clearInterval(timer);
-  }, [reduced]);
+  }, [reduced, finished]);
 
-  // Walk through both stories in turn, pausing on each one's last beat.
-  const total = LOOP.reduce((n, s) => n + s.beats.length + 1, 0);
-  let t = reduced ? (LOOP[0]?.beats.length ?? 0) : tick % total;
+  let t = reduced ? total - 1 : Math.min(tick, total - 1);
   let scene = LOOP[0];
   for (const s of LOOP) {
     if (t <= s.beats.length) {

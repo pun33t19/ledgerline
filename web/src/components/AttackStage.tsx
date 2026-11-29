@@ -28,11 +28,11 @@ const TONE_TEXT: Record<Tone, string> = {
   safe: "text-safe",
 };
 const TONE_FILL: Record<Tone, string> = {
-  normal: "var(--ink)",
-  attack: "var(--loss)",
-  leak: "var(--loss)",
-  blocked: "var(--guard)",
-  safe: "var(--safe)",
+  normal: "var(--color-ink)",
+  attack: "var(--color-bad)",
+  leak: "var(--color-bad)",
+  blocked: "var(--color-cool)",
+  safe: "var(--color-ok)",
 };
 
 /** The packet's route: on the protected side, everything between agent and server passes Ledgerline. */
@@ -114,21 +114,34 @@ function StageNode({ id, state, focused }: { id: NodeId; state: NodeState; focus
         ? "border-guard/60"
         : state.tone === "safe"
           ? "border-safe/50"
-          : "border-rule-strong";
+          : state.dim
+            ? "border-dashed border-rule-2"
+            : "border-rule-2";
   return (
     <div className="stage-node" style={{ left: AT[id].x, top: AT[id].y }}>
       <div
-        className={`glass relative flex ${ring ? "node-pulse" : ""} min-w-[9.5rem] items-center gap-2.5 rounded-2xl px-3.5 py-2.5 shadow-[0_18px_40px_-18px_rgb(0_0_0/0.55)] transition-opacity duration-500 ${border} ${state.dim ? "opacity-35" : ""}`}
-        style={{ background: "var(--glass-strong)", ...(ring ? { "--pulse": ring } : {}) } as CSSProperties}
+        data-focus={ring ? "true" : undefined}
+        className={`stage-card relative flex min-w-[9.5rem] items-center gap-2.5 rounded-[var(--radius-card)] border bg-paper-2 px-3.5 py-2.5 ${border}`}
+        style={(ring ? { "--ring": ring } : {}) as CSSProperties}
       >
         <span
-          className={id === "ledgerline" ? "text-guard" : state.tone ? TONE_TEXT[state.tone] : "text-ink"}
+          className={
+            id === "ledgerline"
+              ? "text-guard"
+              : state.tone
+                ? TONE_TEXT[state.tone]
+                : state.dim
+                  ? "text-muted"
+                  : "text-ink"
+          }
         >
           <Icon node={id} />
         </span>
         <span className="leading-tight">
-          <span className="block text-[15px] font-medium">{LABEL[id]}</span>
-          <span className={`block text-xs ${state.tone ? TONE_TEXT[state.tone] : "text-ink-muted"}`}>
+          <span className={`block text-[15px] font-medium ${state.dim ? "text-muted" : ""}`}>
+            {LABEL[id]}
+          </span>
+          <span className={`block text-xs ${state.tone ? TONE_TEXT[state.tone] : "text-muted"}`}>
             {state.status ?? " "}
           </span>
         </span>
@@ -221,7 +234,7 @@ export function StageWorld({
           className="absolute inset-0 h-full w-full overflow-visible"
           aria-hidden="true"
         >
-          <g fill="none" strokeWidth={2} strokeLinecap="round" stroke="var(--rule-strong)">
+          <g fill="none" strokeWidth={2} strokeLinecap="round" stroke="var(--color-rule-2)">
             <path d={pathOf(["agent", "server"])} />
             <path d={pathOf(["agent", "secrets"])} />
             <path d={pathOf(["server", "attacker"])} strokeDasharray="2 7" />
@@ -234,14 +247,14 @@ export function StageWorld({
                 cy={AT.ledgerline.y}
                 r={34}
                 fill="none"
-                stroke="var(--rule-strong)"
+                stroke="var(--color-rule-2)"
                 strokeDasharray="4 6"
               />
               <text
                 x={AT.ledgerline.x}
                 y={AT.ledgerline.y + 62}
                 textAnchor="middle"
-                className="fill-ink-muted text-[17px]"
+                className="fill-muted text-[17px]"
               >
                 nothing in between
               </text>
@@ -261,9 +274,9 @@ export function StageWorld({
           )}
           {beat?.halted && arrived && (
             <g key={`stop-${beat.id}`} transform={`translate(${AT.ledgerline.x - 80} ${AT.ledgerline.y})`}>
-              <g className="arrive-pop">
-                <circle r={17} fill="var(--paper)" stroke="var(--guard)" strokeWidth={2.5} />
-                <path d="M-7 -7L7 7" stroke="var(--guard)" strokeWidth={2.5} strokeLinecap="round" />
+              <g className="arrive">
+                <circle r={17} fill="var(--color-paper-2)" stroke="var(--color-cool)" strokeWidth={2.5} />
+                <path d="M-7 -7L7 7" stroke="var(--color-cool)" strokeWidth={2.5} strokeLinecap="round" />
               </g>
             </g>
           )}
@@ -273,11 +286,10 @@ export function StageWorld({
           <span
             key={`packet-${beat.id}`}
             aria-hidden="true"
-            className="packet absolute top-0 left-0 block h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full"
+            className="packet absolute top-0 left-0 block h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full ring-[3px] ring-paper-3"
             style={{
               offsetPath: `path("${pathOf(path)}")`,
               background: TONE_FILL[beat.tone],
-              boxShadow: `0 0 0 6px color-mix(in srgb, ${TONE_FILL[beat.tone]} 22%, transparent), 0 0 28px 6px color-mix(in srgb, ${TONE_FILL[beat.tone]} 45%, transparent)`,
               animationDuration: `${travelMs}ms`,
             }}
           />
@@ -433,20 +445,23 @@ export function AttackStage({ mode, beats, running, onFinished }: Props) {
 
       {/* Caption + player */}
       <div className="mt-2 grid gap-5 md:grid-cols-[minmax(0,1fr)_auto] md:items-end">
-        <div aria-live="polite" className="min-h-[6.5rem] max-w-[46rem]">
+        <div aria-live="polite" className="min-h-[5.5rem] max-w-[46rem]">
           {beat ? (
             <div key={beat.id} className="caption-in">
-              <p className="text-sm text-ink-muted">
-                Step {Math.min(index, last) + 1} of {beats.length}
+              <p className="text-sm text-muted">
+                Step <span className="measured">{Math.min(index, last) + 1}</span> of{" "}
+                <span className="measured">{beats.length}</span>
                 {running && " (live)"}
               </p>
-              <p className={`display mt-1 text-[1.75rem] md:text-[2.1rem] ${TONE_TEXT[beat.tone]}`}>
+              <p
+                className={`mt-1 text-[1.44rem] leading-tight font-medium tracking-[-0.02em] ${TONE_TEXT[beat.tone]}`}
+              >
                 {beat.title}
               </p>
-              {beat.detail && <p className="mt-2 max-w-[38rem] break-words text-ink-muted">{beat.detail}</p>}
+              {beat.detail && <p className="mt-2 max-w-[60ch] break-words text-ink-2">{beat.detail}</p>}
             </div>
           ) : (
-            <p className="display text-[1.75rem] text-ink-muted">
+            <p className="text-[1.44rem] font-medium text-muted">
               {running ? "Starting the attack…" : "Waiting for the run"}
             </p>
           )}
@@ -481,7 +496,7 @@ export function AttackStage({ mode, beats, running, onFinished }: Props) {
               } else setPlaying((p) => !p);
             }}
             disabled={beats.length === 0}
-            className="inline-flex h-11 min-w-[7.5rem] items-center justify-center gap-2 rounded-full bg-button px-5 font-medium text-button-ink disabled:opacity-40 transition-transform duration-[160ms] ease-(--ease-out) active:scale-[0.97] disabled:active:scale-100"
+            className="btn min-w-[5.5rem]"
           >
             {atEnd && !running ? "Replay" : playing ? "Pause" : "Play"}
           </button>
@@ -499,7 +514,7 @@ export function AttackStage({ mode, beats, running, onFinished }: Props) {
             type="button"
             aria-pressed={!flat}
             onClick={() => setFlat((f) => !f)}
-            className="h-11 rounded-full border border-rule-strong px-4 text-sm text-ink-muted hover:text-ink transition-transform duration-[160ms] ease-(--ease-out) active:scale-[0.97] disabled:active:scale-100"
+            className="btn text-muted hover:text-ink aria-pressed:border-rule-2 aria-pressed:bg-paper-2 aria-pressed:text-muted"
           >
             {flat ? "3D view" : "Flat view"}
           </button>
@@ -523,7 +538,7 @@ export function AttackStage({ mode, beats, running, onFinished }: Props) {
               <span
                 className="block h-1 rounded-full transition-colors"
                 style={{
-                  background: i <= index ? TONE_FILL[b.tone] : "var(--rule-strong)",
+                  background: i <= index ? TONE_FILL[b.tone] : "var(--color-rule-2)",
                   opacity: i === index ? 1 : i < index ? 0.55 : 1,
                 }}
               />
@@ -553,7 +568,7 @@ function PlayerButton({
       title={label}
       onClick={onClick}
       disabled={disabled}
-      className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-rule-strong text-ink hover:bg-paper-raised disabled:opacity-35 transition-transform duration-[160ms] ease-(--ease-out) active:scale-[0.97] disabled:active:scale-100"
+      className="btn btn-icon"
     >
       <svg
         viewBox="0 0 24 24"

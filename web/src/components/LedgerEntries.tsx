@@ -42,7 +42,7 @@ export function entryLabel(entry: Entry): {
   }
 }
 
-const TONE = { ink: "text-ink", muted: "text-ink-muted", guard: "text-guard", loss: "text-loss" };
+const TONE = { ink: "text-ink", muted: "text-muted", guard: "text-guard", loss: "text-loss" };
 
 interface Props {
   entries: Entry[];
@@ -52,33 +52,31 @@ interface Props {
 
 export function LedgerEntries({ entries, showMessages, onSelect }: Props) {
   const shown = showMessages ? entries : entries.filter((e) => e.type !== "message");
-  if (shown.length === 0) return <p className="py-4 text-ink-muted">No entries yet.</p>;
+  if (shown.length === 0) return <p className="py-4 text-muted">No entries yet.</p>;
   return (
     <ol className="ruled border-y border-rule" aria-label="Timeline">
       {shown.map((entry) => {
         const { who, what, tone } = entryLabel(entry);
         const strong = entry.type !== "message";
         return (
-          <li key={entry.seq} className="ink-in">
+          <li key={entry.seq} className="row-in">
             <button
               type="button"
               onClick={() => onSelect(entry)}
-              className="grid w-full grid-cols-[3.75rem_1fr] gap-x-3 px-1 py-1.5 text-left hover:bg-paper-raised rounded-lg"
+              className="grid w-full cursor-pointer grid-cols-[3.75rem_1fr] gap-x-3 rounded-[4px] px-1 py-2 text-left transition-colors duration-[120ms] hover:bg-paper-2"
             >
-              <span className="pt-0.5 text-right font-mono text-xs tabular-nums text-ink-muted">
+              <span className="measured pt-0.5 text-right text-xs text-muted">
                 {(entry.t_ms / 1000).toFixed(2)}s
               </span>
               <span className="min-w-0">
-                <span className={`block text-xs ${tone === "muted" ? "text-ink-muted" : TONE[tone]}`}>
-                  {who}
-                </span>
+                <span className={`block text-xs ${tone === "muted" ? "text-muted" : TONE[tone]}`}>{who}</span>
                 <span
-                  className={`block break-words ${entry.type === "message" ? "font-mono text-[13px]" : ""} ${strong ? TONE[tone] : "text-ink"} ${entry.type === "decision" || entry.type === "exfiltration" ? "font-medium" : ""}`}
+                  className={`block break-words ${entry.type === "message" ? "measured text-[13px]" : ""} ${strong ? TONE[tone] : "text-ink"} ${entry.type === "decision" || entry.type === "exfiltration" ? "font-medium" : ""}`}
                 >
                   {what}
                 </span>
                 {entry.type === "step" && entry.detail && (
-                  <span className="block text-sm text-ink-muted">{entry.detail}</span>
+                  <span className="block text-sm text-muted">{entry.detail}</span>
                 )}
               </span>
             </button>

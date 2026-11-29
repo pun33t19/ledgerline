@@ -1,4 +1,5 @@
 // Pretty-printed JSON with light colouring. Rendered as text nodes only (never as HTML).
+// Keys in the instrument's colour; values in ink. Status colours stay reserved for status.
 interface Props {
   value: unknown;
 }
@@ -13,7 +14,7 @@ export function JsonView({ value }: Props) {
     const index = match.index ?? 0;
     if (index > last) parts.push(text.slice(last, index));
     const [whole, str, colon, literal] = match;
-    const className = str && colon ? "text-guard" : str ? "text-safe" : literal ? "text-loss" : "text-ink";
+    const className = str && colon ? "text-guard" : str ? "text-ink" : literal ? "text-ink-2" : "text-ink-2";
     parts.push(
       <span key={index} className={className}>
         {whole}
@@ -23,7 +24,7 @@ export function JsonView({ value }: Props) {
   }
   parts.push(text.slice(last));
   return (
-    <pre className="overflow-x-auto rounded-sm border border-rule bg-paper p-3 font-mono text-[13px] leading-snug whitespace-pre-wrap break-words">
+    <pre className="well measured overflow-x-auto p-3 text-[13px] leading-snug whitespace-pre-wrap break-words text-muted">
       {parts}
     </pre>
   );

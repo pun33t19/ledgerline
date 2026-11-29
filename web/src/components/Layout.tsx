@@ -3,35 +3,41 @@ import { ThemeSwitch } from "./ThemeSwitch";
 
 function Wordmark() {
   return (
-    <span className="flex items-center gap-2.5">
-      <svg aria-hidden="true" viewBox="0 0 28 28" className="h-7 w-7">
-        <rect width="28" height="28" rx="8" className="fill-button" />
+    <span className="flex items-center gap-2">
+      <svg aria-hidden="true" viewBox="0 0 28 28" className="h-6 w-6 shrink-0">
+        <rect width="28" height="28" rx="6" className="fill-ink" />
         <path
           d="M7 9.5h14M7 14h14M7 18.5h14"
-          className="stroke-button-ink"
-          strokeOpacity="0.35"
+          className="stroke-paper"
+          strokeOpacity="0.4"
           strokeWidth="1.4"
         />
-        <path d="M12.6 6v16M15.4 6v16" className="stroke-button-ink" strokeWidth="1.6" />
+        <path d="M12.6 6v16M15.4 6v16" className="stroke-paper" strokeWidth="1.6" />
       </svg>
-      <span className="hidden text-[17px] font-semibold tracking-tight sm:inline">Ledgerline</span>
+      <span className="hidden text-[15px] font-medium tracking-[-0.01em] sm:inline">Ledgerline</span>
+      <span className="hidden text-[15px] text-muted sm:inline">Lab</span>
     </span>
   );
 }
 
+// The current destination is marked by an amber bar under it: the accent marks the current selection.
 const linkClass = ({ isActive }: { isActive: boolean }) =>
-  `rounded-full px-3 py-1.5 text-sm transition-colors ${isActive ? "bg-paper-raised text-ink" : "text-ink-muted hover:text-ink"}`;
+  `relative flex h-14 shrink-0 items-center px-2 text-sm font-medium whitespace-nowrap transition-colors duration-[120ms] after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:rounded-full sm:px-3 sm:after:inset-x-3 ${
+    isActive ? "text-ink after:bg-accent" : "text-muted hover:text-ink after:bg-transparent"
+  }`;
 
 export function Layout() {
   return (
-    <div className="min-h-screen overflow-x-clip">
-      <div className="backdrop" aria-hidden="true" />
-      <header className="relative z-20 px-4 pt-4">
-        <div className="glass mx-auto flex max-w-6xl flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl px-3 py-2.5 sm:gap-x-6 sm:px-4">
-          <NavLink to="/" aria-label="Ledgerline Lab home" className="rounded-lg">
+    <div className="min-h-screen bg-paper">
+      <header className="border-b border-rule bg-paper">
+        <div className="container flex h-14 items-center gap-4 sm:gap-6">
+          <NavLink to="/" aria-label="Ledgerline Lab home" className="shrink-0 rounded-sm">
             <Wordmark />
           </NavLink>
-          <nav aria-label="Main" className="flex gap-1">
+          <nav
+            aria-label="Main"
+            className="-mx-2 flex min-w-0 overflow-x-auto [scrollbar-width:none] sm:-mx-3"
+          >
             <NavLink to="/" end className={linkClass}>
               Attacks
             </NavLink>
@@ -47,7 +53,7 @@ export function Layout() {
           </div>
         </div>
       </header>
-      <main className="mx-auto max-w-6xl px-5 pt-12 pb-20 md:px-8">
+      <main className="container pt-10 pb-24">
         <Outlet />
       </main>
     </div>

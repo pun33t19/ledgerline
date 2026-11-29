@@ -39,23 +39,23 @@ export function Inspector({ entry, onClose }: Props) {
   return (
     <Dialog.Root open={entry !== null} onOpenChange={(open) => !open && onClose()}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 bg-black/40 backdrop-blur-sm" />
-        <Dialog.Content className="fixed inset-y-0 right-0 flex w-full max-w-xl flex-col gap-4 overflow-y-auto border-l border-rule bg-paper p-6 shadow-2xl">
+        <Dialog.Overlay className="fixed inset-0 z-[400] bg-paper-3/75" />
+        <Dialog.Content className="fixed inset-y-0 right-0 z-[400] flex w-full max-w-xl flex-col gap-4 overflow-y-auto border-l border-rule bg-paper-2 p-6">
           {entry && (
             <>
               <div>
-                <Dialog.Title className="text-xl font-medium">{entryLabel(entry).who}</Dialog.Title>
-                <Dialog.Description className="mt-1 break-words text-ink-muted">
+                <Dialog.Title className="text-[1.2rem] font-medium tracking-[-0.02em]">
+                  {entryLabel(entry).who}
+                </Dialog.Title>
+                <Dialog.Description className="mt-1 break-words text-muted">
                   {entryLabel(entry).what}
                 </Dialog.Description>
               </div>
-              <div className="max-w-prose space-y-2">
+              <div className="max-w-prose space-y-2 text-ink-2">
                 <Explanation entry={entry} />
               </div>
               <JsonView value={entry.type === "message" ? entry.body : entry} />
-              <Dialog.Close className="self-start rounded-full border border-rule-strong px-4 py-1.5 hover:bg-paper-raised">
-                Close
-              </Dialog.Close>
+              <Dialog.Close className="btn self-start">Close</Dialog.Close>
             </>
           )}
         </Dialog.Content>

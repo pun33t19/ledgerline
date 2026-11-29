@@ -34,3 +34,8 @@ src/ledgerline/api/static/
 web/node_modules/
 web/test-results/
 web/playwright-report/
+
+# Hallmark design runs: screenshots, lint records, the build log (working files, not source)
+.hallmark/
+# Playwright MCP browser-check output
+.playwright-mcp/
