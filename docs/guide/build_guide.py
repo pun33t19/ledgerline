@@ -1108,6 +1108,10 @@ FILES: dict[str, tuple[str, str]] = {
         "2",
         "HTTP proxy (Starlette + httpx), header checks, JSON/SSE inspection.",
     ),
+    "src/ledgerline/proxy/bridge.py": (
+        "5b",
+        "The stdio-to-HTTP bridge: the host launches Ledgerline, which talks Streamable HTTP to a remote server.",
+    ),
     "src/ledgerline/proxy/interceptor.py": (
         "2",
         "Interceptor base class, Chain, Forward/Replace/Block, Upstream protocol.",
@@ -1159,6 +1163,10 @@ FILES: dict[str, tuple[str, str]] = {
     "tests/proxy/__init__.py": ("2", "Package marker."),
     "tests/proxy/test_chain.py": ("2", "Chain order, first block wins, replacements propagate."),
     "tests/proxy/test_http_e2e.py": ("2", "Rug pull blocked over HTTP (3 modes); header mismatch rejected."),
+    "tests/proxy/test_bridge.py": (
+        "5b",
+        "Bridge tests: headers, sessions, refusals, failures, transparency, rug pull.",
+    ),
     "tests/proxy/test_sse.py": ("2", "SSE splitting across chunk boundaries."),
     "tests/proxy/test_stdio_e2e.py": (
         "2",
@@ -1233,10 +1241,16 @@ FILES: dict[str, tuple[str, str]] = {
         "The 3D attack map: nodes on a tilted floor, a packet per step, narrated captions and a player.",
     ),
     "web/src/components/ControlSwitches.tsx": ("3", "The defence toggles."),
-    "web/src/components/HeroMap.tsx": ("3", "The looping attack map behind the landing-page headline."),
+    "web/src/components/HeroMap.tsx": (
+        "3",
+        "The Lab's intro attack map: plays once, without and then with Ledgerline.",
+    ),
     "web/src/components/Inspector.tsx": ("3", "Side sheet with the raw message and an explanation."),
     "web/src/components/JsonView.tsx": ("3", "Pretty-printed, coloured JSON (as text, never HTML)."),
-    "web/src/components/Layout.tsx": ("3", "Glass header, navigation and the page backdrop."),
+    "web/src/components/Layout.tsx": (
+        "3",
+        "The app bar (wordmark, Attacks / Coverage / Policy, theme switch) and the page frame.",
+    ),
     "web/src/components/ThemeSwitch.tsx": ("3", "Light / dark / system theme switch."),
     "web/src/components/LedgerEntries.test.tsx": (
         "3",
@@ -2511,7 +2525,7 @@ def section_phase3() -> list:
                 [
                     "Tailwind class names",
                     "utility CSS (no direct Java equivalent)",
-                    '`className="text-loss font-bold"`',
+                    '`className="font-medium text-loss"`',
                 ],
             ],
             [2.2, 2.6, 2.6],

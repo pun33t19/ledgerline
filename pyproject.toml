@@ -12,6 +12,7 @@ dependencies = [
     "cedarpy==4.12.2",
     "fastapi>=0.120",
     "httpx>=0.28",
+    "httpx2>=2.13",
     "mcp==2.2.0",
     "psycopg[binary]>=3.2",
     "pyyaml>=6.0.2",

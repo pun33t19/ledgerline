@@ -3,6 +3,7 @@
     ledgerline pin [--lock FILE] [--yes] -- <server command>     approve a server's tools
     ledgerline pin [--lock FILE] [--yes] --http URL
     ledgerline proxy stdio [options] -- <server command>         run in front of a local server
+    ledgerline proxy stdio [options] --upstream-http URL          the host launches it; it talks HTTP upstream
     ledgerline proxy http --upstream URL [--listen HOST:PORT] [options]
     ledgerline ui [--port PORT] [--no-browser]                    open the Attack Simulation Lab
     ledgerline verify --run RUN | --file ENTRIES.json             check a ledger chain
@@ -11,7 +12,8 @@
 
 Proxy options: --lock FILE, --tofu, --no-verify-each-call, --policy DIR, and
 for the ledger --ledger URL (or LEDGERLINE_DATABASE_URL), --run-id, --tenant,
---user, --digest-key FILE, --keep-args.
+--user, --digest-key FILE, --keep-args. A remote server's static key goes in
+--header-file FILE or --header-env NAME=VARIABLE, never on the command line.
 """
 
 from __future__ import annotations
@@ -70,6 +72,38 @@ def split_command(argv: list[str]) -> tuple[list[str], list[str]]:
     return argv, []
 
 
+def add_header_options(parser: argparse.ArgumentParser, when: str) -> None:
+    """Static credentials for a remote server: from a file or the environment, never from argv."""
+    parser.add_argument(
+        "--header-file",
+        type=Path,
+        action="append",
+        default=[],
+        metavar="FILE",
+        help=f"{when}: send the 'Name: value' lines in FILE on every request (keep it chmod 600)",
+    )
+    parser.add_argument(
+        "--header-env",
+        action="append",
+        default=[],
+        metavar="NAME=VARIABLE",
+        help=f"{when}: send header NAME with the value of environment variable VARIABLE",
+    )
+
+
+def static_headers(args: argparse.Namespace) -> dict[str, str]:
+    """The headers from --header-file and --header-env (values are never logged)."""
+    from ledgerline.proxy.bridge import header_from_env, read_header_file
+
+    headers: dict[str, str] = {}
+    for path in args.header_file:
+        headers.update(read_header_file(path))
+    for spec in args.header_env:
+        name, value = header_from_env(spec, os.environ)
+        headers[name] = value
+    return headers
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="ledgerline", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -94,10 +128,19 @@ def build_parser() -> argparse.ArgumentParser:
     pin.add_argument("--lock", type=Path, default=DEFAULT_LOCKFILE, help="lock file (default: %(default)s)")
     pin.add_argument("--http", metavar="URL", help="pin a Streamable HTTP server instead of a command")
     pin.add_argument("--yes", action="store_true", help="accept without asking (for scripts)")
+    add_header_options(pin, "with --http")
 
     proxy = commands.add_parser("proxy", help="run the proxy in front of an MCP server")
     modes = proxy.add_subparsers(dest="mode", required=True)
-    stdio = modes.add_parser("stdio", help="front a local server started as a child process")
+    stdio = modes.add_parser(
+        "stdio", help="front a local server started as a child process, or a remote one (--upstream-http)"
+    )
+    stdio.add_argument(
+        "--upstream-http",
+        metavar="URL",
+        help="bridge to a Streamable HTTP server instead of starting one, e.g. https://mcp.example.com/mcp",
+    )
+    add_header_options(stdio, "with --upstream-http")
     http = modes.add_parser("http", help="front a Streamable HTTP server")
     http.add_argument(
         "--upstream", required=True, metavar="URL", help="the real server, e.g. http://127.0.0.1:8081/mcp"
@@ -255,7 +298,13 @@ def run_pin(args: argparse.Namespace, command: list[str], out: TextIO = sys.stdo
     if args.http and command:
         raise ValueError("use either --http or a server command, not both")
     if args.http:
-        transport = streamable_http_client(args.http)
+        import httpx2
+
+        transport = streamable_http_client(
+            args.http, http_client=httpx2.AsyncClient(headers=static_headers(args))
+        )
+    elif args.header_file or args.header_env:
+        raise ValueError("--header-file and --header-env go with --http")
     elif command:
         transport = stdio_client(StdioServerParameters(command=command[0], args=command[1:]))
     else:
@@ -282,10 +331,36 @@ def run_pin(args: argparse.Namespace, command: list[str], out: TextIO = sys.stdo
 def run_proxy_stdio(args: argparse.Namespace, command: list[str]) -> int:
     from ledgerline.proxy.stdio import StdioProxy, stdin_lines, write_stdout
 
+    if args.upstream_http:
+        return run_bridge(args)
+    if args.header_file or args.header_env:
+        raise ValueError("--header-file and --header-env go with --upstream-http")
     chain, store = build_chain(args, server=" ".join(command))
     if store:
         check_database(store.url)
     proxy = StdioProxy(command, chain)
+
+    async def run() -> int:
+        try:
+            return await proxy.run(stdin_lines(), write_stdout)
+        finally:
+            if store:
+                await store.aclose()
+
+    return anyio.run(run)
+
+
+def run_bridge(args: argparse.Namespace) -> int:
+    """stdio in, Streamable HTTP out (ADR-010): the host launches this like any local server."""
+    from ledgerline.proxy.bridge import BridgeProxy
+    from ledgerline.proxy.stdio import stdin_lines, write_stdout
+
+    headers = static_headers(args)  # read before anything starts: a bad file stops us here
+    chain, store = build_chain(args, server=args.upstream_http)
+    if store:
+        check_database(store.url)
+    proxy = BridgeProxy(args.upstream_http, chain, headers=headers)
+    log.info("bridging stdio to %s", args.upstream_http)
 
     async def run() -> int:
         try:
@@ -501,6 +576,7 @@ def main(argv: list[str] | None = None) -> int:
     # Logs go to stderr: in stdio mode, stdout carries the protocol.
     logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="ledgerline: %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)  # one line per upstream request is noise
+    logging.getLogger("httpx2").setLevel(logging.WARNING)
     own, command = split_command(sys.argv[1:] if argv is None else argv)
     args = build_parser().parse_args(own)
 
@@ -516,9 +592,12 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "policy":
             return run_policy(args)
         if args.mode == "stdio":
-            if not command:
+            if args.upstream_http and command:
+                raise ValueError("use either --upstream-http or a server command after --, not both")
+            if not command and not args.upstream_http:
                 raise ValueError(
-                    "give the server command after --, e.g. ledgerline proxy stdio -- demo-weather"
+                    "give the server command after --, e.g. ledgerline proxy stdio -- demo-weather,"
+                    " or --upstream-http URL"
                 )
             return run_proxy_stdio(args, command)
         if command:
