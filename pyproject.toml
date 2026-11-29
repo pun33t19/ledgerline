@@ -32,6 +32,7 @@ demo-poisoned = "ledgerline.demo.servers.poisoned:main"
 demo-rugpull = "ledgerline.demo.servers.rugpull:main"
 demo-fake-supabase = "ledgerline.demo.servers.fake_supabase:main"
 demo-fake-github = "ledgerline.demo.servers.fake_github:main"
+demo-protected = "ledgerline.demo.servers.protected:main"
 demo-client = "ledgerline.demo.client:main"
 
 [dependency-groups]

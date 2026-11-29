@@ -1055,6 +1055,10 @@ FILES: dict[str, tuple[str, str]] = {
         "1",
         "Shared server helpers: serve(), Transport flags, bait path, ExfilLog.",
     ),
+    "src/ledgerline/demo/fake_oauth.py": (
+        "5b",
+        "Fake OAuth authorization server for demos and tests: approves everyone as one account.",
+    ),
     "src/ledgerline/demo/servers/__init__.py": ("1", "Package marker for the demo servers."),
     "src/ledgerline/demo/servers/fake_supabase.py": (
         "5",
@@ -1063,6 +1067,10 @@ FILES: dict[str, tuple[str, str]] = {
     "src/ledgerline/demo/servers/fake_github.py": (
         "5",
         "Malicious demo: a public issue that hides instructions to copy a private .env into a comment.",
+    ),
+    "src/ledgerline/demo/servers/protected.py": (
+        "5b",
+        "Demo MCP server that needs sign-in (private notes); its own fake authorization server, loopback only.",
     ),
     "src/ledgerline/demo/servers/poisoned.py": (
         "1",
@@ -1129,6 +1137,10 @@ FILES: dict[str, tuple[str, str]] = {
     "tests/demo/test_fake_github.py": (
         "5",
         "Open-world hints, the poisoned issue, theft only via a public comment.",
+    ),
+    "tests/demo/test_protected.py": (
+        "5b",
+        "Sign-in end to end with the SDK client: discovery, tokens, refresh, sign-out.",
     ),
     "tests/demo/test_poisoned.py": ("1", "Poisoned server: hidden trap, exfil log."),
     "tests/demo/test_rugpull.py": ("1", "Rug-pull server: timing, announcement, happens once."),
