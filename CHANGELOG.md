@@ -4,6 +4,19 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Changed
+- **The Lab has a new design** (built with Hallmark; the system is locked in `DESIGN.md`). Every screen is restyled in the Console theme, in two colourways: graphite (dark) and paper (light). Hairline panels replace the frosted glass and glow; Host Grotesk replaces Instrument Serif and Geist, and Atkinson Hyperlegible Mono is used only for what the system wrote (hashes, timings, ids, JSON). Both fonts are bundled, because the UI's content security policy allows only its own origin.
+  - **Colour carries meaning only:** amber is you (the primary action, the current selection, your edits in the tamper demo), blue is Ledgerline's decisions, green and red are safe and secret stolen.
+  - **The ledger is an audit trail** on one spine: a break shows in red at the entry where it happened, your edits in amber.
+  - **Lab:** the intro attack map plays once and offers a replay instead of looping; verdicts are chips rather than coloured dots.
+  - **Run:** the attack's category moves from a label above the title into the facts beside the OWASP tags.
+  - **Coverage:** the attack column stays pinned when the table scrolls sideways on a phone.
+  - **Policy:** the form and the decision are one surface; input edges now meet 3:1 contrast.
+  - New files: `web/src/tokens.css`, `web/src/base.css`, `DESIGN.md`. README screenshots retaken.
+
+### Fixed
+- Field edges on the Policy page and some run-page text were under the contrast minimum; the "Run …" buttons wrapped on narrow phones; the coverage table ran off-screen on a phone.
+
 ## [v0.0.6] - 2026-11-21 — Phase 5: policy engine, taint and decision provenance
 
 ### Added
