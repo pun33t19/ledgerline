@@ -9,6 +9,7 @@
     ledgerline verify --run RUN | --file ENTRIES.json             check a ledger chain
     ledgerline ledger migrate | runs | export --run RUN            manage the ledger database
     ledgerline policy init | check | test [DIR]                   create, check or test a policy folder
+    ledgerline login URL | logout URL | connections               sign in to remote servers
 
 Proxy options: --lock FILE, --tofu, --no-verify-each-call, --policy DIR, and
 for the ledger --ledger URL (or LEDGERLINE_DATABASE_URL), --run-id, --tenant,
@@ -41,7 +42,7 @@ from ledgerline.ledger.store import PostgresStore
 from ledgerline.ledger.verify import VerifyResult, verify_chain
 from ledgerline.pin.interceptor import PinInterceptor
 from ledgerline.pin.lockfile import DEFAULT_LOCKFILE, Lockfile, LockfileError
-from ledgerline.pin.pinning import compare, fetch_snapshot, print_review
+from ledgerline.pin.pinning import Snapshot, compare, fetch_snapshot, print_review
 from ledgerline.policy.bundle import (
     DEFAULT_POLICY_DIR,
     PolicyBundle,
@@ -191,6 +192,15 @@ def build_parser() -> argparse.ArgumentParser:
             help="also store raw arguments (erasable, apart from the chain)",
         )
 
+    login = commands.add_parser("login", help="sign in to a remote MCP server (opens your browser)")
+    login.add_argument("url", metavar="URL", help="the server, e.g. https://mcp.example.com/mcp")
+    login.add_argument(
+        "--no-browser", action="store_true", help="print the sign-in link instead of opening it"
+    )
+    logout = commands.add_parser("logout", help="sign out of a remote MCP server and delete its tokens")
+    logout.add_argument("url", metavar="URL")
+    commands.add_parser("connections", help="list the remote servers you are signed in to")
+
     verify = commands.add_parser("verify", help="check that a ledger chain is intact")
     source = verify.add_mutually_exclusive_group(required=True)
     source.add_argument("--run", help="a run in the ledger database")
@@ -294,15 +304,25 @@ def check_database(url: str) -> None:
 
 
 def run_pin(args: argparse.Namespace, command: list[str], out: TextIO = sys.stdout) -> int:
-    transport: Transport
+    transport: Transport | None
     if args.http and command:
         raise ValueError("use either --http or a server command, not both")
     if args.http:
-        import httpx2
+        headers = static_headers(args)
 
-        transport = streamable_http_client(
-            args.http, http_client=httpx2.AsyncClient(headers=static_headers(args))
-        )
+        async def snapshot_http() -> Snapshot:
+            import httpx2
+
+            from ledgerline.auth.oauth import not_signed_in
+
+            auth = await saved_sign_in(args.http)
+            async with httpx2.AsyncClient(headers=headers, auth=auth) as http:
+                if auth is None and await needs_sign_in(http, args.http):
+                    raise ValueError(not_signed_in(args.http))
+                return await fetch_snapshot(streamable_http_client(args.http, http_client=http))
+
+        snapshot = anyio.run(snapshot_http)
+        transport = None
     elif args.header_file or args.header_env:
         raise ValueError("--header-file and --header-env go with --http")
     elif command:
@@ -310,7 +330,8 @@ def run_pin(args: argparse.Namespace, command: list[str], out: TextIO = sys.stdo
     else:
         raise ValueError("give a server command after -- or use --http")
 
-    snapshot = anyio.run(fetch_snapshot, transport)
+    if transport is not None:
+        snapshot = anyio.run(fetch_snapshot, transport)
     old = Lockfile.load(args.lock) if args.lock.exists() else None
     changes = compare(old, snapshot)
     print_review(out, snapshot, changes)
@@ -359,17 +380,89 @@ def run_bridge(args: argparse.Namespace) -> int:
     chain, store = build_chain(args, server=args.upstream_http)
     if store:
         check_database(store.url)
-    proxy = BridgeProxy(args.upstream_http, chain, headers=headers)
     log.info("bridging stdio to %s", args.upstream_http)
+    # The SDK logs a stack trace when a saved sign-in can't be renewed; the host gets a clear message instead.
+    logging.getLogger("mcp.client.auth").setLevel(logging.CRITICAL)
 
     async def run() -> int:
         try:
+            auth = await saved_sign_in(args.upstream_http)
+            if auth is not None:
+                log.info("using your saved sign-in for %s", args.upstream_http)
+            proxy = BridgeProxy(args.upstream_http, chain, headers=headers, auth=auth)
             return await proxy.run(stdin_lines(), write_stdout)
         finally:
             if store:
                 await store.aclose()
 
     return anyio.run(run)
+
+
+async def saved_sign_in(url: str) -> Any:
+    """The keychain sign-in for ``url`` (an httpx2 auth), or None. No keychain counts as not signed in."""
+    from ledgerline.auth.keychain import KeychainError
+    from ledgerline.auth.oauth import bridge_auth
+
+    try:
+        return await bridge_auth(url)
+    except KeychainError as e:
+        log.warning("%s", e)
+        return None
+
+
+async def needs_sign_in(http: Any, url: str) -> bool:
+    """True if ``url`` refuses a request for want of a sign-in (HTTP 401)."""
+    probe = {"jsonrpc": "2.0", "id": 0, "method": "tools/list", "params": {}}
+    response = await http.post(url, json=probe, headers={"accept": "application/json, text/event-stream"})
+    return bool(response.status_code == 401)
+
+
+def run_login(args: argparse.Namespace, out: TextIO | None = None) -> int:
+    out = out or sys.stdout
+    import webbrowser
+
+    from ledgerline.auth.oauth import login
+
+    def opener(link: str) -> bool:
+        return False if args.no_browser else webbrowser.open(link)
+
+    logging.getLogger("mcp.client.auth").setLevel(logging.CRITICAL)  # our own message says what failed
+
+    anyio.run(lambda: login(args.url, open_browser=opener, say=lambda text: print(text, file=sys.stderr)))
+    print(f"Signed in to {args.url}. The bridge will use this sign-in and renew it on its own.", file=out)
+    return 0
+
+
+def run_logout(args: argparse.Namespace, out: TextIO | None = None) -> int:
+    out = out or sys.stdout
+    from ledgerline.auth.keychain import connections
+    from ledgerline.auth.oauth import logout
+
+    if args.url not in connections():
+        print(f"Not signed in to {args.url}; nothing to do.", file=out)
+        return 0
+    revoked = anyio.run(logout, args.url)
+    note = (
+        "the server cancelled the tokens"
+        if revoked
+        else "the server couldn't be told, so the tokens may still work there until they expire"
+    )
+    print(f"Signed out of {args.url} ({note}); the tokens are deleted here.", file=out)
+    return 0
+
+
+def run_connections(out: TextIO | None = None) -> int:
+    out = out or sys.stdout
+    from ledgerline.auth.keychain import connections
+
+    servers = connections()
+    if not servers:
+        print("Not signed in to any remote server. Sign in with `ledgerline login URL`.", file=out)
+        return 0
+    for url, info in sorted(servers.items()):
+        account = info.get("account") or "account not known"
+        print(f"{url}  signed in {info.get('signed_in_at', '?')}  ({account})", file=out)
+    return 0
 
 
 def run_proxy_http(args: argparse.Namespace) -> int:
@@ -585,6 +678,12 @@ def main(argv: list[str] | None = None) -> int:
             return run_pin(args, command)
         if args.command == "ui":
             return run_ui(args)
+        if args.command == "login":
+            return run_login(args)
+        if args.command == "logout":
+            return run_logout(args)
+        if args.command == "connections":
+            return run_connections()
         if args.command == "verify":
             return run_verify(args)
         if args.command == "ledger":
@@ -606,6 +705,16 @@ def main(argv: list[str] | None = None) -> int:
     except (LockfileError, PolicyError, ValueError, OSError) as e:
         log.error("%s", e)
         return 2
+    except Exception as e:  # sign-in failures (keychain, OAuth, network) end the command plainly
+        from mcp.client.auth.exceptions import OAuthFlowError
+
+        from ledgerline.auth.keychain import KeychainError
+        from ledgerline.auth.oauth import LoginError
+
+        if isinstance(e, LoginError | KeychainError | OAuthFlowError):
+            log.error("sign-in failed: %s", e)
+            return 2
+        raise
 
 
 if __name__ == "__main__":

@@ -177,17 +177,15 @@ async def test_an_http_error_becomes_a_json_rpc_error_for_that_call() -> None:
     assert "HTTP 502" in error["error"]["message"]
 
 
-async def test_an_unreachable_server_becomes_a_json_rpc_error() -> None:
+async def test_an_unreachable_server_becomes_a_tool_error_the_model_can_pass_on() -> None:
     def down(request: httpx2.Request) -> httpx2.Response:
         raise httpx2.ConnectError("refused", request=request)
 
     (out,) = await drive(bridge(Server(down)), call(3))
 
-    assert json.loads(out) == {
-        "jsonrpc": "2.0",
-        "id": 3,
-        "error": {"code": -32603, "message": "the remote server is unreachable"},
-    }
+    result = json.loads(out)["result"]
+    assert result["isError"] is True
+    assert result["content"][0]["text"] == "Ledgerline: the remote server is unreachable"
 
 
 async def test_the_ledger_records_bridged_calls_against_the_remote_url() -> None:

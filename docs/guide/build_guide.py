@@ -1208,6 +1208,18 @@ FILES: dict[str, tuple[str, str]] = {
         "3",
         "LocalGuardMiddleware: Host/Origin checks (DNS rebinding), session token, security headers.",
     ),
+    "src/ledgerline/auth/__init__.py": (
+        "5b",
+        "Signing in to remote MCP servers: an explicit step, tokens in the keychain.",
+    ),
+    "src/ledgerline/auth/keychain.py": (
+        "5b",
+        "Saved sign-ins: tokens in the OS keychain, the list of signed-in servers (no secrets) beside it.",
+    ),
+    "src/ledgerline/auth/oauth.py": (
+        "5b",
+        "login / logout and the bridge's silent renewal, on the MCP SDK's OAuth provider; the loopback listener.",
+    ),
     "src/ledgerline/proxy/events.py": (
         "3",
         "ProxyEvents: the proxy reports messages per hop and which control decided what.",
@@ -1229,6 +1241,11 @@ FILES: dict[str, tuple[str, str]] = {
     "tests/api/test_app.py": (
         "3",
         "API security (token, Host, Origin, headers), runs, WebSocket stream, UI serving.",
+    ),
+    "tests/auth/__init__.py": ("5b", "Marks tests/auth as a package."),
+    "tests/auth/test_sign_in.py": (
+        "5b",
+        "Sign-in end to end: login, renewal across launches, logout, no token in logs or the ledger.",
     ),
     "tests/sim/__init__.py": ("3", "Package marker."),
     "tests/sim/test_scenarios.py": (

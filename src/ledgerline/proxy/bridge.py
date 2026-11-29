@@ -35,8 +35,10 @@ from pathlib import Path
 import anyio
 import anyio.abc
 import httpx2
+from mcp.client.auth.exceptions import OAuthFlowError
 from mcp.shared.inbound import NAME_BEARING_METHODS, encode_header_value
 
+from ledgerline.auth.oauth import not_signed_in
 from ledgerline.jsonrpc import (
     INTERNAL_ERROR,
     INVALID_REQUEST,
@@ -47,6 +49,7 @@ from ledgerline.jsonrpc import (
     encode,
     error_response,
     parse,
+    tool_error_result,
 )
 from ledgerline.proxy.events import CONTROL_PARSING, NO_EVENTS, Action, ProxyEvents
 from ledgerline.proxy.interceptor import Block, Interceptor, Replace, UpstreamError
@@ -219,6 +222,8 @@ class _BridgeUpstream:
         try:
             with anyio.fail_after(self._timeout):
                 async with self._client.stream("POST", self._url, headers=headers, content=body) as response:
+                    if response.status_code == 401:
+                        raise UpstreamError(not_signed_in(self._url))
                     if response.status_code >= 400:
                         raise UpstreamError(f"{method}: upstream HTTP {response.status_code}")
                     async for message, _raw in _messages_in(response):
@@ -228,6 +233,8 @@ class _BridgeUpstream:
                             return message.result
         except TimeoutError:
             raise UpstreamError(f"no answer to {method} within {self._timeout:g}s") from None
+        except OAuthFlowError:
+            raise UpstreamError(not_signed_in(self._url)) from None
         except (httpx2.HTTPError, ParseError) as e:
             raise UpstreamError(f"{method}: {e}") from e
         raise UpstreamError(f"{method}: no response from upstream")
@@ -318,12 +325,9 @@ class BridgeProxy:
 
             events.message("proxy→server", message, body)
             response = await self._send(client, message, body)
-            if response is None:
+            if isinstance(response, str):  # it never reached the server; the text says why
                 if message.kind is Kind.REQUEST:
-                    await self._reply(
-                        to_client,
-                        error_response(message.id, INTERNAL_ERROR, "the remote server is unreachable"),
-                    )
+                    await self._reply(to_client, _refusal(message, response))
                 continue
             request = message if message.kind is Kind.REQUEST else None
             if message.method == "initialize":
@@ -344,18 +348,19 @@ class BridgeProxy:
 
                 replies.start_soon(relay)
 
-    async def _send(
-        self, client: httpx2.AsyncClient, message: Message, body: bytes
-    ) -> httpx2.Response | None:
-        """POST one message; returns once the reply's headers are in (the body is still to be read)."""
+    async def _send(self, client: httpx2.AsyncClient, message: Message, body: bytes) -> httpx2.Response | str:
+        """POST one message; returns once the reply's headers are in, or why it couldn't be sent."""
         request = client.build_request(
             "POST", self.upstream_url, headers=self._session.headers(message), content=body
         )
         try:
             response = await client.send(request, stream=True)
+        except OAuthFlowError:
+            # The saved sign-in can't be used or renewed. The bridge never signs in by itself.
+            return not_signed_in(self.upstream_url)
         except httpx2.HTTPError as e:
             log.error("could not reach %s: %s", self.upstream_url, type(e).__name__)
-            return None
+            return "the remote server is unreachable"
         self._session.learn(response)
         return response
 
@@ -363,6 +368,12 @@ class BridgeProxy:
         """Pass one reply to the host: the answer to ``request`` via the chain, anything else as it came."""
         answered = False
         try:
+            if response.status_code == 401:  # the server wants a sign-in we don't have
+                await response.aread()
+                if request is not None:
+                    answered = True
+                    await self._reply(to_client, _refusal(request, not_signed_in(self.upstream_url)))
+                return
             if response.status_code >= 400 and not response.headers.get("content-type", "").startswith(
                 ("application/json", "text/event-stream")
             ):
@@ -438,3 +449,10 @@ class BridgeProxy:
         self.chain.observe("proxy→client", message)
         self.events.message("proxy→client", message, data)
         await to_client(data)
+
+
+def _refusal(request: Message, text: str) -> JSON:
+    """A tool call gets a tool error the model reads and passes on; anything else a protocol error."""
+    if request.method == "tools/call":
+        return tool_error_result(request, f"Ledgerline: {text}")
+    return error_response(request.id, INTERNAL_ERROR, text)
