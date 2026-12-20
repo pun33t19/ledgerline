@@ -1,5 +1,6 @@
 import { Route, Routes } from "react-router";
 import { Layout } from "./components/Layout";
+import { ConnectionsPage } from "./pages/ConnectionsPage";
 import { CoveragePage } from "./pages/CoveragePage";
 import { LabPage } from "./pages/LabPage";
 import { NotFound } from "./pages/NotFound";
@@ -14,6 +15,7 @@ export function App() {
         <Route path="runs/:runId" element={<RunPage />} />
         <Route path="coverage" element={<CoveragePage />} />
         <Route path="policy" element={<PolicyPage />} />
+        <Route path="connections" element={<ConnectionsPage />} />
         <Route path="*" element={<NotFound />} />
       </Route>
     </Routes>

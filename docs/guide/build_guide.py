@@ -1134,7 +1134,14 @@ FILES: dict[str, tuple[str, str]] = {
     "src/ledgerline/wiretap.py": ("1", "Records client traffic to a file or function sink."),
     "testdata/mcp/README.md": ("1", "Explains the recorded conversations (fixtures)."),
     "tests/__init__.py": ("1", "Package marker so tests can import each other."),
-    "tests/conftest.py": ("1", "Shared fixtures: asyncio backend, `spawn`, `http_server`, paths."),
+    "tests/conftest.py": (
+        "1",
+        "Shared fixtures: asyncio backend, `spawn`, `http_server`, paths, an in-memory `keychain`.",
+    ),
+    "tests/memory_keyring.py": (
+        "5b",
+        "An in-memory keychain for tests and the Playwright run, so the real keychain is never touched.",
+    ),
     "tests/demo/__init__.py": ("1", "Package marker."),
     "tests/demo/test_client.py": ("1", "End-to-end client tests over HTTP and stdio, both handshakes."),
     "tests/demo/test_fake_supabase.py": ("5", "Honest hints, the poisoned ticket, theft only via a reply."),
@@ -1204,6 +1211,10 @@ FILES: dict[str, tuple[str, str]] = {
         "Writes the API's OpenAPI schema (input for the UI's generated types).",
     ),
     "src/ledgerline/api/__init__.py": ("3", "Package marker for the web API."),
+    "src/ledgerline/api/connections.py": (
+        "5b",
+        "Connections page backend: list sign-ins, sign in from the page (the link goes back to it), sign out.",
+    ),
     "src/ledgerline/api/app.py": (
         "3",
         "FastAPI app: scenarios, runs, live WebSocket events, coverage; serves the built UI.",
@@ -1246,6 +1257,10 @@ FILES: dict[str, tuple[str, str]] = {
     "src/ledgerline/sim/runner.py": ("3", "Runs a scenario unprotected and protected at the same time."),
     "src/ledgerline/sim/scenario.py": ("3", "What a scenario is: server, agent steps, expected outcomes."),
     "tests/api/__init__.py": ("3", "Package marker."),
+    "tests/api/test_connections.py": (
+        "5b",
+        "Sign in from the page and out again, cancel, unreachable servers, refused addresses, no tokens.",
+    ),
     "tests/api/test_app.py": (
         "3",
         "API security (token, Host, Origin, headers), runs, WebSocket stream, UI serving.",
@@ -1266,10 +1281,17 @@ FILES: dict[str, tuple[str, str]] = {
     ),
     "web/biome.json": ("3", "Lint and format rules for the UI (≈ Checkstyle)."),
     "web/e2e/lab.spec.ts": ("3", "Playwright browser tests against the real `ledgerline ui`."),
+    "web/e2e/connections.spec.ts": (
+        "5b",
+        "Playwright: sign in from the Connections page, approve in a new tab, see the account, sign out.",
+    ),
     "web/index.html": ("3", "The single HTML page the React app mounts into."),
     "web/package-lock.json": ("3", "Exact npm dependency versions (≈ uv.lock)."),
     "web/package.json": ("3", "The UI's dependencies and scripts (≈ pom.xml)."),
-    "web/playwright.config.ts": ("3", "Starts `ledgerline ui` with a known token for browser tests."),
+    "web/playwright.config.ts": (
+        "3",
+        "Starts `ledgerline ui` (throwaway HOME, in-memory keychain) and `demo-protected` for browser tests.",
+    ),
     "web/public/favicon.svg": ("3", "Browser tab icon."),
     "web/src/App.tsx": ("3", "Routes: attacks list, run page, coverage."),
     "web/src/api/client.ts": ("3", "fetch wrapper; exchanges the printed token for a session cookie."),
@@ -1332,8 +1354,17 @@ FILES: dict[str, tuple[str, str]] = {
         "Splits a rulebook into one block per rule, so the deciding rules can light up.",
     ),
     "web/src/lib/rulebook.test.ts": ("5", "Rule blocks keep their comments and every line."),
+    "web/src/lib/connections.ts": (
+        "5b",
+        "A connection row's state, the account and who named it, sign-out wording.",
+    ),
+    "web/src/lib/connections.test.ts": ("5b", "Row states, account wording, honest sign-out messages."),
     "web/src/lib/taint.ts": ("5", "Finds which tool and ledger entry tainted the protected session."),
     "web/src/lib/taint.test.ts": ("5", "Untainted, tainted, and tainted without a written entry."),
+    "web/src/pages/ConnectionsPage.tsx": (
+        "5b",
+        "Connections (UI-37): servers you're signed in to, which account, sign in via a link, sign out.",
+    ),
     "web/src/pages/PolicyPage.tsx": (
         "5",
         "Policy page: the rulebook, and a what-if evaluator showing verdict, rules and the agent's message.",

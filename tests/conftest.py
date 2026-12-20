@@ -9,7 +9,10 @@ import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
+import keyring
 import pytest
+
+from tests.memory_keyring import MemoryKeyring
 
 BIN = Path(sys.executable).parent
 FIXTURES = Path(__file__).parent.parent / "testdata" / "mcp"
@@ -71,3 +74,14 @@ def http_server(spawn: Spawn) -> Spawn:
         return spawn(cmd, "--http", "{addr}", *args)
 
     return start
+
+
+@pytest.fixture
+def keychain(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[MemoryKeyring]:
+    """An in-memory keychain and a throwaway HOME (connections.json lives there), for sign-in tests."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    previous = keyring.get_keyring()
+    memory = MemoryKeyring()
+    keyring.set_keyring(memory)
+    yield memory
+    keyring.set_keyring(previous)

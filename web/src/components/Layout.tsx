@@ -1,4 +1,5 @@
-import { NavLink, Outlet } from "react-router";
+import { useEffect, useRef } from "react";
+import { NavLink, Outlet, useLocation } from "react-router";
 import { ThemeSwitch } from "./ThemeSwitch";
 
 function Wordmark() {
@@ -27,6 +28,14 @@ const linkClass = ({ isActive }: { isActive: boolean }) =>
   }`;
 
 export function Layout() {
+  // On a phone the nav scrolls sideways: keep the current page's link in view.
+  const nav = useRef<HTMLElement>(null);
+  const { pathname } = useLocation();
+  useEffect(() => {
+    const current = nav.current?.querySelector('[aria-current="page"]');
+    if (current && pathname) current.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [pathname]);
+
   return (
     <div className="min-h-screen bg-paper">
       <header className="border-b border-rule bg-paper">
@@ -35,6 +44,7 @@ export function Layout() {
             <Wordmark />
           </NavLink>
           <nav
+            ref={nav}
             aria-label="Main"
             className="-mx-2 flex min-w-0 overflow-x-auto [scrollbar-width:none] sm:-mx-3"
           >
@@ -46,6 +56,9 @@ export function Layout() {
             </NavLink>
             <NavLink to="/policy" className={linkClass}>
               Policy
+            </NavLink>
+            <NavLink to="/connections" className={linkClass}>
+              Connections
             </NavLink>
           </nav>
           <div className="ml-auto">

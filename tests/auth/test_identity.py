@@ -5,7 +5,7 @@ from typing import Any
 import pytest
 
 from ledgerline.auth.identity import UNKNOWN, Account, from_id_token, name_from_claims
-from ledgerline.auth.oauth import _safe_endpoint
+from ledgerline.auth.oauth import safe_endpoint
 from ledgerline.demo.fake_oauth import unsigned_jwt
 
 ISSUER = "https://auth.example.com"
@@ -87,4 +87,4 @@ def test_a_saved_account_reads_back_and_anything_odd_is_unknown() -> None:
     ],
 )
 def test_a_token_is_only_sent_over_https_or_to_this_machine(url: str, safe: bool) -> None:
-    assert _safe_endpoint(url) is safe
+    assert safe_endpoint(url) is safe

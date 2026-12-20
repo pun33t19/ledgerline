@@ -1,4 +1,5 @@
 import { useEffect, useId, useState } from "react";
+import { apiMessage } from "../api/client";
 import { useEvaluate, usePolicy } from "../api/queries";
 import type { EvaluateRequest, EvaluateResult } from "../api/types";
 import { ruleBlocks } from "../lib/rulebook";
@@ -38,16 +39,6 @@ function parseArguments(text: string): Record<string, unknown> | string {
     // fall through to the message below
   }
   return 'Arguments must be a JSON object, like {"a": 2}.';
-}
-
-function apiMessage(error: Error): string {
-  try {
-    const detail = (JSON.parse(error.message) as { detail?: unknown }).detail;
-    if (typeof detail === "string") return detail;
-  } catch {
-    // not JSON: use the text as it is
-  }
-  return error.message;
 }
 
 function Result({ result }: { result: EvaluateResult }) {

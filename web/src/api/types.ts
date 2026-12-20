@@ -45,3 +45,9 @@ export type VerifyResult = S["VerifyResult"];
 export type RulebookInfo = S["RulebookInfo"];
 export type EvaluateRequest = S["EvaluateRequest"];
 export type EvaluateResult = S["EvaluateResult"];
+
+// Connections (Phase 5b): remote servers you're signed in to. No field can carry a token.
+export type Connections = S["Connections"];
+export type ConnectionInfo = S["ConnectionInfo"];
+export type SignInStarted = S["SignInStarted"];
+export type SignedOut = S["SignedOut"];

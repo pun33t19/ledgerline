@@ -11,6 +11,10 @@
     POST /api/ledger/verify             check a chain of ledger entries (the tamper demo sends edited copies)
     GET  /api/policy                    the rulebook the what-if evaluator uses
     POST /api/policy/evaluate           what the rulebook would decide for a call (nothing is run or recorded)
+    GET  /api/connections               servers you're signed in to and sign-ins in progress (no tokens)
+    POST /api/connections/sign-in       start signing in to a server → the link to approve it at
+    POST /api/connections/cancel        stop a sign-in that is waiting, or forget one that failed
+    POST /api/connections/sign-out      cancel the tokens with the server and delete them here
 
 The rulebook is the Lab's own, or the folder given to `ledgerline ui --policy DIR`.
 The browser can never name a folder: which rulebook to read is decided on the command line.
@@ -37,6 +41,18 @@ from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel, Field, TypeAdapter
 
 from ledgerline import __version__
+from ledgerline.api.connections import (
+    Connections,
+    ServerUrl,
+    SignedOut,
+    SignInFailed,
+    SignIns,
+    SignInStarted,
+    check_server_url,
+    keychain_problem,
+    list_connections,
+    sign_out,
+)
 from ledgerline.api.security import SESSION_COOKIE, LocalGuard, LocalGuardMiddleware
 from ledgerline.ledger.verify import VerifyResult, verify_chain
 from ledgerline.policy.bundle import PolicyBundle, PolicyError, load_bundle
@@ -326,6 +342,7 @@ def evaluate(engine: PolicyEngine, body: EvaluateRequest) -> EvaluateResult:
 
 def create_app(guard: LocalGuard, static_dir: Path = STATIC_DIR, policy_dir: Path | None = None) -> FastAPI:
     manager = RunManager()
+    sign_ins = SignIns()
     bundle, rulebook = load_rulebook(policy_dir)
     engine = PolicyEngine(bundle)
 
@@ -333,6 +350,7 @@ def create_app(guard: LocalGuard, static_dir: Path = STATIC_DIR, policy_dir: Pat
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         async with anyio.create_task_group() as tg:
             manager.tg = tg
+            sign_ins.tg = tg
             yield
             tg.cancel_scope.cancel()
 
@@ -408,6 +426,31 @@ def create_app(guard: LocalGuard, static_dir: Path = STATIC_DIR, policy_dir: Pat
     @app.get("/api/coverage")
     async def coverage() -> Coverage:
         return await manager.coverage()
+
+    @app.get("/api/connections")
+    async def get_connections() -> Connections:
+        return await list_connections(sign_ins)
+
+    @app.post("/api/connections/sign-in")
+    async def start_sign_in(body: ServerUrl) -> SignInStarted:
+        try:
+            url = check_server_url(body.url)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from None
+        if problem := await anyio.to_thread.run_sync(keychain_problem):
+            raise HTTPException(503, problem)
+        try:
+            return SignInStarted(link=await sign_ins.start(url))
+        except SignInFailed as e:
+            raise HTTPException(502, str(e)) from None
+
+    @app.post("/api/connections/cancel", status_code=204)
+    async def cancel_sign_in(body: ServerUrl) -> None:
+        sign_ins.cancel(body.url.strip())
+
+    @app.post("/api/connections/sign-out")
+    async def sign_out_of(body: ServerUrl) -> SignedOut:
+        return await sign_out(sign_ins, body.url.strip())
 
     # --- The built UI (single-page app: unknown paths get index.html) ---
     @app.get("/{path:path}", include_in_schema=False)

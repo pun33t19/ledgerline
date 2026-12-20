@@ -313,7 +313,7 @@ async def _userinfo(url: str, issuer: str, access_token: str) -> str | None:
                 continue
             if not issuers_match(named, issuer):
                 continue  # another server's document: never send it the token
-            if not _safe_endpoint(endpoint):
+            if not safe_endpoint(endpoint):
                 log.info("not sending the token to %s: it must be https (or http on loopback)", endpoint)
                 return None
             response = await http.get(
@@ -326,7 +326,7 @@ async def _userinfo(url: str, issuer: str, access_token: str) -> str | None:
     return None
 
 
-def _safe_endpoint(url: str) -> bool:
+def safe_endpoint(url: str) -> bool:
     """https, or http to this machine only: where a bearer token may be sent (OAuth 2.1)."""
     parts = urlsplit(url)
     if parts.scheme == "https":
@@ -388,7 +388,7 @@ async def _revoke(url: str, tokens: list[str], client: object) -> bool:
     async with httpx2.AsyncClient(timeout=15.0) as http:
         endpoints = [d.get("revocation_endpoint") for d in await _auth_server_documents(http, url)]
         endpoint = next((e for e in endpoints if isinstance(e, str) and e), None)
-        if not endpoint or not _safe_endpoint(endpoint):
+        if not endpoint or not safe_endpoint(endpoint):
             return False
         form = {"client_id": str(getattr(client, "client_id", "") or "")}
         if secret := getattr(client, "client_secret", None):

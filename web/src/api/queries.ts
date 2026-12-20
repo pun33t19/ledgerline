@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./client";
 import type {
+  Connections,
   Controls,
   Coverage,
   EvaluateRequest,
@@ -8,6 +9,8 @@ import type {
   RulebookInfo,
   RunSummary,
   ScenarioInfo,
+  SignedOut,
+  SignInStarted,
   VerifyResult,
 } from "./types";
 
@@ -60,3 +63,25 @@ export function useEvaluate() {
       api<EvaluateResult>("/api/policy/evaluate", { method: "POST", body: JSON.stringify(body) }),
   });
 }
+
+// Connections: refetched every second while a sign-in waits, so the row flips by itself.
+export function useConnections() {
+  return useQuery({
+    queryKey: ["connections"],
+    queryFn: () => api<Connections>("/api/connections"),
+    refetchInterval: (query) =>
+      query.state.data?.servers.some((s) => s.sign_in?.state === "waiting") ? 1000 : false,
+  });
+}
+
+function useConnectionAction<T>(path: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (url: string) => api<T>(path, { method: "POST", body: JSON.stringify({ url }) }),
+    onSettled: () => client.invalidateQueries({ queryKey: ["connections"] }),
+  });
+}
+
+export const useSignIn = () => useConnectionAction<SignInStarted>("/api/connections/sign-in");
+export const useCancelSignIn = () => useConnectionAction<void>("/api/connections/cancel");
+export const useSignOut = () => useConnectionAction<SignedOut>("/api/connections/sign-out");

@@ -33,3 +33,14 @@ export async function claimTokenFromUrl(): Promise<void> {
   url.searchParams.delete("token");
   window.history.replaceState(null, "", url.pathname + url.search + url.hash);
 }
+
+/** The API's own words for a failed request (FastAPI's {"detail": "…"}), else the raw text. */
+export function apiMessage(error: Error): string {
+  try {
+    const detail = (JSON.parse(error.message) as { detail?: unknown }).detail;
+    if (typeof detail === "string") return detail;
+  } catch {
+    // not JSON: use the text as it is
+  }
+  return error.message;
+}

@@ -4,6 +4,74 @@
  */
 
 export interface paths {
+    "/api/connections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Connections */
+        get: operations["get_connections_api_connections_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/connections/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel Sign In */
+        post: operations["cancel_sign_in_api_connections_cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/connections/sign-in": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start Sign In */
+        post: operations["start_sign_in_api_connections_sign_in_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/connections/sign-out": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Sign Out Of */
+        post: operations["sign_out_of_api_connections_sign_out_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/coverage": {
         parameters: {
             query?: never;
@@ -212,6 +280,36 @@ export interface components {
              * @enum {string}
              */
             type: "alert";
+        };
+        /** ConnectionInfo */
+        ConnectionInfo: {
+            /** Account */
+            account: string | null;
+            /**
+             * Account Source
+             * @enum {string}
+             */
+            account_source: "id_token" | "userinfo" | "none";
+            /** Host */
+            host: string;
+            /** @description A sign-in started from the page, if one is going on. */
+            sign_in: components["schemas"]["SignInState"] | null;
+            /** Signed In */
+            signed_in: boolean;
+            /** Signed In At */
+            signed_in_at: string | null;
+            /** Url */
+            url: string;
+        };
+        /** Connections */
+        Connections: {
+            /**
+             * Keychain Problem
+             * @description Why sign-in can't work on this machine, if it can't.
+             */
+            keychain_problem: string | null;
+            /** Servers */
+            servers: components["schemas"]["ConnectionInfo"][];
         };
         /**
          * Controls
@@ -895,10 +993,46 @@ export interface components {
             /** Title */
             title: string;
         };
+        /** ServerUrl */
+        ServerUrl: {
+            /** Url */
+            url: string;
+        };
         /** SessionRequest */
         SessionRequest: {
             /** Token */
             token: string;
+        };
+        /** SignInStarted */
+        SignInStarted: {
+            /** Link */
+            link: string;
+        };
+        /** SignInState */
+        SignInState: {
+            /**
+             * Error
+             * @description Why it didn't finish, once failed.
+             */
+            error: string | null;
+            /**
+             * Link
+             * @description Where to approve the sign-in, while waiting.
+             */
+            link: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "waiting" | "failed";
+        };
+        /** SignedOut */
+        SignedOut: {
+            /**
+             * Revoked
+             * @description The server confirmed it cancelled the tokens.
+             */
+            revoked: boolean;
         };
         /** StartRun */
         StartRun: {
@@ -1025,6 +1159,123 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    get_connections_api_connections_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Connections"];
+                };
+            };
+        };
+    };
+    cancel_sign_in_api_connections_cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServerUrl"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_sign_in_api_connections_sign_in_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServerUrl"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInStarted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    sign_out_of_api_connections_sign_out_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServerUrl"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignedOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     coverage_api_coverage_get: {
         parameters: {
             query?: never;
