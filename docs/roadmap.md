@@ -13,9 +13,9 @@
 
 The honest novelty is *not* "a signed agent log" or "an MCP firewall with receipts" (Pipelock already ships rug-pull detection, tool policy, taint, HITL modes, signed receipts with four verifiers and a dashboard; see the 2026-10-03 re-check in prior-art.md). Ledgerline is an **authorization + evidence layer**, complementary to egress firewalls like Pipelock. It is the combination of: (a) a neutral event schema mapped to OTel GenAI / Agent Receipts / IETF agent-audit-trail, (b) a witnessed Merkle log with offline proofs, (c) MCP↔A2A delegation lineage, (d) signed policy-decision + approval provenance. **Never claim "first tamper-evident agent firewall."** See [prior-art.md](prior-art.md).
 
-**Decisions:** **Python for everything** (ADR-002), with two exceptions: the Phase 9 transparency-log service `tlogd` in **Go** on Tessera (ADR-002 amendment), and the **UI in React + TypeScript** under `web/` (ADR-005, 2026-10-03). UI work starts in Phase 3 and every later phase ships a UI slice (decided 2026-10-03; phases after 2 were renumbered +1). Full roadmap before the first public release (repo `pun33t19/ledgerline` stays private until Phase 14). ~20–25 h/week, ~28–30 weeks total. Commits authored only by the maintainer, never with Claude attribution.
+**Decisions:** **Python for everything** (ADR-002), with two exceptions: the Phase 9 transparency-log service `tlogd` in **Go** on Tessera (ADR-002 amendment), and the **UI in React + TypeScript** under `web/` (ADR-005, 2026-10-03). UI work starts in Phase 3 and every later phase ships a UI slice (decided 2026-10-03; phases after 2 were renumbered +1). Full roadmap before the first public release: the repo `pun33t19/ledgerline` is already public (Apache-2.0), but packages, the docs site and the launch wait for Phase 14 (decided 2026-12-21). ~20–25 h/week, ~28–30 weeks total. Commits authored only by the maintainer, never with Claude attribution.
 
-**Status:** Phase 0 ✅ (v0.0.0) · Phase 1 ✅ (Go v0.0.1, rewritten in Python as v0.0.2) · Phase 2 ✅ (v0.0.3) · Phase 3 ✅ (v0.0.4) · Phase 4 ✅ (v0.0.5) · Phase 5 ✅ (v0.0.6) · next: Phase 5b, remote-server sign-in (added 2026-11-14, ADR-010), then Phase 6, human approval.
+**Status:** Phase 0 ✅ (v0.0.0) · Phase 1 ✅ (Go v0.0.1, rewritten in Python as v0.0.2) · Phase 2 ✅ (v0.0.3) · Phase 3 ✅ (v0.0.4) · Phase 4 ✅ (v0.0.5) · Phase 5 ✅ (v0.0.6) · Phase 5b ✅ (v0.0.7) · next: Phase 6, human approval.
 
 ---
 
@@ -53,7 +53,7 @@ ledgerline/
     cli.py                 # `ledgerline` command: proxy, pin, verify, policy, approvals, worker, serve, export, keygen
     jsonrpc.py             # JSON-RPC 2.0 parsing, framing, id correlation
     proxy/                 # interceptor.py, stdio.py, http.py, bridge.py (5b)
-    auth/                  # oauth.py, keychain.py: remote-server sign-in (5b)
+    auth/                  # oauth.py, keychain.py, identity.py, check.py: remote-server sign-in (5b) ✅
     pin/                   # canonical.py, lockfile.py, interceptor.py
     ledger/                # schema.py, hashing.py, digest.py, store.py, verify.py, interceptor.py, migrations/
     policy/                # detector.py, engine.py, bundle.py, interceptor.py (incl. taint), testrunner.py (Phase 5) ✅
@@ -241,6 +241,8 @@ Added 2026-11-14 (ADR-010). Hosted MCP servers (Linear, GitLab, GitHub, Notion) 
 **Test:** sign-in → call → token refresh → sign-out against the fake authorization server, all in CI; the bridge passes a no-auth server's traffic byte-for-byte like `proxy stdio`; tokens never appear in logs, ledger entries or argv; `pin` of a protected server; Playwright: Connections page shows the signed-in account and signs out.
 **Exit:** a protected demo server used through the bridge with pins and ledger entries naming the upstream account. Tag v0.0.7.
 
+**Built as planned, with these deliberate changes:** the account comes from an OpenID Connect ID token, else the server's userinfo endpoint, else it is recorded as unknown; Ledgerline never adds the `openid` scope itself, because servers refuse scopes the app didn't register, and never decodes the access token (ADR-013, entry format 0.3). Signing in is an explicit step (`ledgerline login`, or the Connections page), because a bridge launched by the host has no screen and the host would time out waiting. **Added:** a Check (`connections --check`, and on the Connections page when it opens) that asks the server whether it still accepts the sign-in, since "signed in" otherwise only meant a token was saved; sign-in, cancel and sign-in-again from the Lab, not just sign-out; `--identity` and `--token-ttl` on the demo server. **Not done:** the bridge doesn't relay the legacy GET stream; servers without dynamic client registration need a client ID you bring yourself; the UI lists the servers you signed in to, not the ones running bridges use; HTTP taint is still process-wide. Details: `CHANGELOG.md`, `docs/journal/phase5b.md`.
+
 ---
 
 ## Phase 6 — Durable human approval (Weeks 13–14)
@@ -361,6 +363,8 @@ Replaces the old "auditor console" phase: the views exist by now, so this phase 
 ## Phase 14 — Open-source launch v0.1.0 (Weeks 28–29)
 
 **Read:** OpenSSF Scorecard checks; opensource.guide; PyPI trusted publishing; Sigstore Python; SLSA levels.
+
+**Rename first (decided 2026-12-21):** the project gets a new name before launch, because the PyPI name `ledgerline` belongs to an unrelated project that also serves MCP tools. Check the new name on PyPI, npm and GitHub, then rename the repo, package, command and docs together.
 
 **Changes:** README built from **`docs/readme-blueprint.md`** (Pipelock-style structure: problem → verify it yourself → Lab GIF → quick start → measured results with honest-assessment notes → comparison vs Pipelock/gateways/scanners/guardrails → features by pillar → **hand-crafted SVG architecture diagrams D1–D7** with text fallbacks → OWASP/ATLAS coverage → testing/assurance → licence), with every competitor claim re-verified on launch day; MkDocs Material site (concepts, quickstart, policy guide, spec, ADR index, FAQ vs Pipelock/agentgateway); `demos/quickstart.sh` (`docker compose up` + open the Lab in < 5 min); **public hosted demo**: a read-only Lab with recorded runs (UI-33); CONTRIBUTING (DCO), CODE_OF_CONDUCT, SECURITY, GOVERNANCE, MAINTAINERS; issue/PR templates, Dependabot (pip + npm + Go); release workflow (PyPI trusted publishing, Sigstore-signed artifacts, CycloneDX SBOM for Python and npm, container image with the built UI); CodeQL (Python, TypeScript, Go) + Scorecard workflows; CHANGELOG v0.1.0; launch essay and demo video.
 **What's new:** public, signed, documented v0.1.0 whose first impression is the Lab. **Test:** fresh-machine quickstart < 5 min; signatures verify; Scorecard ≥ 7. **Exit:** repo public, tag v0.1.0, essay, HN post 17:30–22:30 IST.

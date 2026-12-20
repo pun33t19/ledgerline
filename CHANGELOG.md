@@ -4,6 +4,33 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [v0.0.7] - 2026-12-20 — Phase 5b: remote servers, HTTP bridge and sign-in
+
+### Added
+- **A stdio bridge to remote MCP servers** (`ledgerline proxy stdio --upstream-http URL`, ADR-010). The host launches Ledgerline like any local server, and Ledgerline talks Streamable HTTP to the remote one, so nothing has to be kept running. Every message still goes through pins, policy and the ledger; unless a check intervenes, the server's bytes reach the host as sent.
+  - The bridge keeps the session for the host (`Mcp-Session-Id`, the negotiated protocol version), sets the routing headers 2026-07-28 servers expect, and turns HTTP errors and an unreachable server into JSON-RPC errors for the call.
+  - **Fixed keys** come from `--header-file FILE` or `--header-env NAME=VARIABLE`, never the command line. Header names are checked, reserved headers refused, values never logged. `pin --http` takes them too.
+- **Sign-in to servers that require OAuth.** A proxy can't pass a sign-in through (tokens are bound to the server's address, RFC 8707, and passing tokens through is forbidden), so Ledgerline signs in itself.
+  - `ledgerline login URL` opens the browser, waits on a one-shot `127.0.0.1` listener, and saves the tokens in the OS keychain. With no keychain there is no sign-in: tokens are never written to a file.
+  - `ledgerline logout URL` revokes the tokens with the server (RFC 7009), then deletes them here, and says so if the server couldn't be told.
+  - `ledgerline connections [--check]` lists the servers you're signed in to, which account and who named it; `--check` asks each server whether it still accepts the sign-in.
+  - The bridge uses the saved sign-in and renews it on its own, also across launches. Without one, a `tools/call` gets a tool error that says how to sign in. `pin --http` reads protected servers the same way.
+- **Which account made each call** (ADR-013). `login` learns the account from an OpenID Connect ID token (issuer, audience and expiry checked), else the server's userinfo endpoint, else records it as unknown. Ledgerline doesn't add the `openid` scope itself, because servers refuse scopes the app didn't register. The access token is never decoded.
+- **Ledger entry format 0.3:** `actor.upstream_account: {account, source}` names the account a bridged call was signed in as (null without a sign-in). Entries written as 0.1 and 0.2 still verify; the golden vectors are unchanged. `make event-schema` output updated.
+- **Connections page in the Lab** (UI-37): each remote server, signed in or not, which account, sign in, cancel, sign in again, sign out. The page checks every signed-in server when it opens (at most once a minute per server) and shows Working, Sign-in expired, Refused, Unreachable or Check failed; a Check button asks again. Tokens never reach the page. API: `GET /api/connections`, `POST /api/connections/{sign-in,cancel,check,sign-out}`.
+- **`demo-protected`:** a private-notes server (`whoami`, `read_note`) that requires sign-in and is its own fake authorization server, approving everyone as `--account`. `--token-ttl` shows a renewal; `--identity id-token|userinfo|none` chooses how it names the account. Loopback only.
+- `demos/phase5b.sh`, `docs/journal/phase5b.md`, ADR-013, and a guide chapter on Phase 5b.
+
+### Security
+- Tokens never appear in files, logs, argv, ledger entries, API responses or Check results; tests check each of these. Tests use an in-memory keychain, and Playwright runs `ledgerline ui` with a throwaway `HOME`, so test runs never touch the real keychain.
+- The Lab only signs in to addresses that are https, or http to this machine, with no credentials or fragment, at most 2 KB. The userinfo endpoint is only called over https or to this machine.
+
+- Upgraded `filelock` to 4.7.0 (a dev-only indirect dependency, via `pip-audit`) for known vulnerabilities; `make vuln` is clean.
+
+### Known limits
+- The bridge doesn't relay the legacy (2025-11-25) GET stream for server-initiated messages.
+- Servers that don't let clients register themselves (no dynamic client registration) can't be signed in to yet; bringing your own client ID is a later step.
+
 ### Changed
 - **The Lab has a new design** (built with Hallmark; the system is locked in `DESIGN.md`). Every screen is restyled in the Console theme, in two colourways: graphite (dark) and paper (light). Hairline panels replace the frosted glass and glow; Host Grotesk replaces Instrument Serif and Geist, and Atkinson Hyperlegible Mono is used only for what the system wrote (hashes, timings, ids, JSON). Both fonts are bundled, because the UI's content security policy allows only its own origin.
   - **Colour carries meaning only:** amber is you (the primary action, the current selection, your edits in the tamper demo), blue is Ledgerline's decisions, green and red are safe and secret stolen.

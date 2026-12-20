@@ -182,8 +182,8 @@ def d_big_picture() -> Drawing:
         62,
         bw,
         36,
-        "Rulebook + taint",
-        ["built in Phase 5"],
+        "Rulebook, sign-in",
+        ["built in Phases 5, 5b"],
         PROXY,
         PROXY_EDGE,
         mono_lines=False,
@@ -191,7 +191,7 @@ def d_big_picture() -> Drawing:
     )
     fut = [
         ("Human approval", "Phase 6"),
-        ("Sign-in, Merkle log…", "Phases 5b, 7–14"),
+        ("Merkle log, A2A…", "Phases 7–14"),
     ]
     for i, (t, ph) in enumerate(fut, start=2):
         box(
@@ -867,6 +867,10 @@ FILES: dict[str, tuple[str, str]] = {
         "5",
         "Phase 5 tour: a rulebook, its tests, a poisoned call and a hijacked query refused, the evidence in the ledger.",
     ),
+    "demos/phase5b.sh": (
+        "5b",
+        "Phase 5b tour: sign in to a protected server, check it, pin it, call through the bridge, the account in the ledger.",
+    ),
     "deploy/docker-compose.yml": ("4", "Local Postgres 16 for the ledger (127.0.0.1:55432, dev passwords)."),
     "docs/adr/ADR-007-ledger-hash-chain.md": (
         "4",
@@ -899,6 +903,7 @@ FILES: dict[str, tuple[str, str]] = {
     "docs/assets/lab-ledger.png": ("4", "README screenshot: the Ledger tab catching a rewritten entry."),
     "docs/journal/phase4.md": ("4", "Phase 4 reading, how to run the ledger, findings."),
     "docs/journal/phase5.md": ("5", "Phase 5 reading, how to write and test a rulebook, findings."),
+    "docs/journal/phase5b.md": ("5b", "Phase 5b reading, signing in to a remote server by hand, findings."),
     "docs/STUDY-GUIDE.md": (
         "5",
         "Study guide: concepts, reading order, code flows, every code file, and a debugging playbook.",
@@ -1425,7 +1430,7 @@ def cover(v: str) -> list:
         Spacer(1, 40),
         table(
             ["Covers", "Version", "Generated"],
-            [["Phases 0–5", f"v{v}", date.today().isoformat()]],
+            [["Phases 0–5b", f"v{v}", date.today().isoformat()]],
             [2, 1, 1],
         ),
         NextPageTemplate("page"),
@@ -1506,11 +1511,11 @@ def section_big_picture() -> list:
                 ],
                 [
                     "5b",
-                    "next",
+                    "✓ v0.0.7",
                     "Remote sign-in",
                     "Hosted MCP servers that need OAuth work through Ledgerline, which signs in itself.",
                 ],
-                ["6", "", "Human approval", "Risky calls wait for a person; silence means no."],
+                ["6", "next", "Human approval", "Risky calls wait for a person; silence means no."],
                 [
                     "7–14",
                     "",
@@ -1724,10 +1729,11 @@ def section_layout() -> list:
 │   ├── pin/     canonical, lockfile, interceptor, pinning              Phase 2
 │   ├── ledger/  schema, hashing, digest, store, verify, interceptor    Phase 4
 │   ├── policy/  detector, bundle, engine, interceptor, testrunner      Phase 5
+│   ├── auth/    oauth, keychain, identity, check (remote sign-in)      Phase 5b
 │   ├── sim/ api/   attack simulator + the Lab's web API                 Phase 3
 │   ├── wiretap.py                      traffic recorder                Phase 1
 │   └── demo/    client.py, common.py, servers/*.py                     Phase 1
-├── tests/                              321 tests (≈ src/test/java)
+├── tests/                              400 tests (≈ src/test/java)
 ├── web/                                the Lab UI (React + TypeScript)  Phase 3
 ├── schema/ spec/vectors/               ledger entry schema + vectors    Phase 4
 ├── deploy/docker-compose.yml           local Postgres for the ledger    Phase 4
@@ -3393,11 +3399,252 @@ unless { context.approved_by_human };""",
     ]
 
 
+def d_seq_signin() -> Drawing:
+    return sequence(
+        [
+            ("host", "you / AI host", CLIENT, CLIENT_EDGE),
+            ("ll", "Ledgerline", PROXY, PROXY_EDGE),
+            ("kc", "OS keychain", DATA, DATA_EDGE),
+            ("srv", "remote server + its sign-in", SERVER, SERVER_EDGE),
+        ],
+        [
+            Msg("host", "ll", "ledgerline login URL"),
+            Msg("ll", "srv", "POST /mcp, no token"),
+            Msg("srv", "ll", "401 → where to sign in (RFC 9728)", "reply"),
+            Msg("ll", "srv", "discovery, register as a client (RFC 7591)"),
+            Msg("ll", "host", "open the sign-in page (PKCE)"),
+            Msg("host", "srv", "sign in, Allow"),
+            Msg("srv", "ll", "redirect to 127.0.0.1 with a code", "reply"),
+            Msg("ll", "srv", "code + PKCE verifier → token endpoint"),
+            Msg("srv", "ll", "access + refresh token (+ ID token)", "reply"),
+            Msg("ll", "kc", "save the tokens"),
+            Divider("later: the host launches the bridge"),
+            Msg("host", "ll", "tools/call (stdio)"),
+            Msg("ll", "kc", "load the saved sign-in"),
+            Msg("ll", "ll", "pin check → rulebook → ledger entry names the account"),
+            Msg("ll", "srv", "POST /mcp, Bearer token (renewed first if expired)"),
+            Msg("srv", "ll", "result", "reply"),
+            Msg("ll", "host", "result (stdio)", "reply"),
+        ],
+    )
+
+
+def section_phase5b() -> list:
+    return [
+        PageBreak(),
+        Heading("10. Phase 5b — Remote servers and sign-in", 0),
+        p(
+            "Hosted MCP servers (Linear, GitHub, Notion…) run on the internet and want you to sign in with OAuth. "
+            "A proxy in the middle can't pass that sign-in through: the token is bound to the server's own address "
+            "(RFC 8707), and the MCP spec forbids passing tokens on. So Ledgerline **signs in itself** and runs as a "
+            "**bridge**: the host launches it as a local stdio server, and it talks Streamable HTTP to the remote "
+            "one. Every message still goes through the pin check, the rulebook and the ledger, and each ledger "
+            "entry names the **upstream account** the call ran as, never the token."
+        ),
+        *hfig(
+            "Signing in, then a call through the bridge",
+            1,
+            figure(
+                d_seq_signin(),
+                "Figure 23 — Sign-in is a separate step, done once; the bridge only loads and renews it.",
+            ),
+        ),
+        table(
+            ["Job", "File", "What it does"],
+            [
+                [
+                    "Bridge",
+                    "`proxy/bridge.py`",
+                    "`BridgeProxy`: stdio in, Streamable HTTP out; keeps `Mcp-Session-Id`, sets the routing headers, turns HTTP errors into JSON-RPC errors.",
+                ],
+                [
+                    "Sign-in",
+                    "`auth/oauth.py`",
+                    "`login()`, `logout()` (RFC 7009 revoke), `bridge_auth()`; the SDK's `OAuthClientProvider` and a one-shot `127.0.0.1` listener.",
+                ],
+                [
+                    "Keychain",
+                    "`auth/keychain.py`",
+                    "Tokens in the OS keychain (`keyring`); `~/.ledgerline/connections.json` lists servers and accounts, no secrets.",
+                ],
+                [
+                    "Which account",
+                    "`auth/identity.py`",
+                    "Checks an ID token's `iss`, `aud`, `exp`; picks email, then user name, then `sub` (ADR-013).",
+                ],
+                [
+                    "Check",
+                    "`auth/check.py`",
+                    "`check_sign_in()`: connects once as the bridge would; working, needs sign-in, refused, unreachable or failed.",
+                ],
+                [
+                    "Ledger v0.3",
+                    "`ledger/schema.py`, `ledger/interceptor.py`",
+                    "`actor.upstream_account: {account, source}`, always present (null without a sign-in).",
+                ],
+                [
+                    "Command line",
+                    "`cli.py`",
+                    "`proxy stdio --upstream-http URL`, `--header-file` / `--header-env`, `login`, `logout`, `connections [--check]`, `pin --http`.",
+                ],
+                [
+                    "The Lab",
+                    "`api/connections.py`, `web/src/pages/ConnectionsPage.tsx`",
+                    "The Connections page: sign in, cancel, check, sign out; tokens never reach the browser.",
+                ],
+                [
+                    "Target",
+                    "`demo/servers/protected.py`, `demo/fake_oauth.py`",
+                    "`demo-protected`: private notes behind a fake sign-in server that approves everyone as `--account`.",
+                ],
+            ],
+            [1.3, 2.4, 3.8],
+        ),
+        Heading("Which account, and who said so", 1),
+        p(
+            "Ledgerline records the account a call ran as, and where that name came from. It asks in this order "
+            "and stops at the first answer. Sign-in never fails because the account is unknown."
+        ),
+        table(
+            ["Source", "When", "Checked"],
+            [
+                [
+                    "`id_token`",
+                    "The token response carries an OpenID Connect ID token",
+                    "`iss` is the sign-in server, `aud` is Ledgerline's registration, not expired. Signature not checked: it came straight from the token endpoint (OIDC Core §3.1.3.7).",
+                ],
+                [
+                    "`userinfo`",
+                    "The sign-in server's metadata lists a `userinfo_endpoint`",
+                    "Called once with the access token, only over https or to this machine.",
+                ],
+                ["`none`", "Neither", "The account is recorded as unknown, never guessed."],
+            ],
+            [1.1, 2.6, 3.8],
+        ),
+        Heading("Flow chain: a call through the bridge", 1),
+        table(
+            ["#", "File → function", "What happens"],
+            [
+                [
+                    "1",
+                    "`cli.py` → `run_bridge()`",
+                    "Builds the same chain as `proxy stdio` (pins, policy, ledger) for `--upstream-http URL`.",
+                ],
+                [
+                    "2",
+                    "`cli.py` → `saved_sign_in()`",
+                    "`bridge_auth(url)` loads the keychain sign-in as an `httpx2` auth; none means no sign-in.",
+                ],
+                [
+                    "3",
+                    "`cli.py` → `signed_in_account()`",
+                    "Reads the saved account and sets `chain.upstream_account` on the `LedgerInterceptor`.",
+                ],
+                [
+                    "4",
+                    "`proxy/bridge.py` → `BridgeProxy.run()`",
+                    "Reads the host's lines from stdin; each message goes through the chain like any other proxy.",
+                ],
+                [
+                    "5",
+                    "`ledger/interceptor.py` → `on_request()`",
+                    "Commits the request entry with `actor.upstream_account`, then lets the call go.",
+                ],
+                [
+                    "6",
+                    "`proxy/bridge.py` → POST",
+                    "The auth renews an expired token first (and saves the new one), then sends `Bearer …`.",
+                ],
+                [
+                    "7",
+                    "`proxy/bridge.py` → relay",
+                    "The reply (JSON or SSE) goes back through the chain and out on stdout; an HTTP error becomes a JSON-RPC error.",
+                ],
+            ],
+            [0.3, 2.5, 4.6],
+        ),
+        Heading("Check: is the sign-in still good?", 1),
+        p(
+            "A saved token says nothing about whether the server still accepts it. `ledgerline connections --check` "
+            "and the Check button connect once, as the bridge would, and report one of these. The Connections page "
+            "checks each signed-in server when it opens, at most once a minute."
+        ),
+        table(
+            ["Result", "Means"],
+            [
+                [
+                    "working",
+                    "The server answered; shows its name and version, and whether the token was renewed.",
+                ],
+                [
+                    "needs sign-in (“Sign-in expired”)",
+                    "The server answered 401, or renewing failed. Sign in again.",
+                ],
+                ["refused", "The server answered 403: signed in, but not allowed."],
+                ["unreachable", "No connection, or no answer within 15 s."],
+                ["failed", "Anything else, e.g. a 404 at that address."],
+            ],
+            [2.4, 5.1],
+        ),
+        callout(
+            "Finding: the MCP SDK throws away the two things that say who signed in: its token model drops "
+            "`id_token`, and its metadata model drops `userinfo_endpoint`. Ledgerline reads the ID token as the "
+            "token response passes by (an `httpx2` response hook, which also fires for the auth flow's own requests) "
+            "and fetches the raw metadata itself.",
+            "warn",
+        ),
+        callout(
+            "Finding: asking for the `openid` scope would have broken sign-in. The SDK's authorization server "
+            "refuses any scope the client didn't register, so Ledgerline only asks for what the server offers.",
+            "warn",
+        ),
+        callout(
+            "Tokens never appear in files, logs, argv, ledger entries, API responses or Check results. Tests use "
+            "an in-memory keychain, and the Playwright tests run the Lab with a throwaway `HOME`, so a test run "
+            "never touches your real keychain.",
+            "ok",
+        ),
+        Heading("Phase 5b for Java developers", 1),
+        table(
+            ["In Ledgerline", "Java world"],
+            [
+                [
+                    "the SDK's `OAuthClientProvider` as an `httpx2.Auth`",
+                    "Spring Security's `OAuth2AuthorizedClientManager`, or an OkHttp `Authenticator`",
+                ],
+                [
+                    "`keyring.set_password()`",
+                    "a `java.security.KeyStore` backed by the OS (e.g. `KeychainStore` on macOS)",
+                ],
+                ["`webbrowser.open(url)`", "`Desktop.getDesktop().browse(URI)`"],
+                [
+                    "one-shot listener on `127.0.0.1:0`",
+                    "`com.sun.net.httpserver.HttpServer` bound to port 0, stopped after one request",
+                ],
+                ['`Literal["working", "refused", …]`', "an `enum`"],
+                ["`httpx2` event hooks", "an OkHttp network `Interceptor`"],
+                ["pydantic `BaseModel` for API responses", "a `record` serialised by Jackson"],
+            ],
+            [3.2, 4.3],
+        ),
+        Heading("How to explain Phase 5b", 2),
+        p(
+            "“Hosted MCP servers want an OAuth sign-in, and a proxy can't pass one through, because the token is "
+            "bound to the server's address. So Ledgerline signs in itself, once, and keeps the tokens in the OS "
+            "keychain. The AI host launches Ledgerline as a local server, and Ledgerline bridges to the remote one, "
+            "renewing the token as needed. Every call still goes through pins, the rulebook and the ledger, and the "
+            "ledger names the account each call ran as, and how we know, without ever storing the token. A Check "
+            "tells you whether the server still accepts the sign-in.”"
+        ),
+    ]
+
+
 def section_testing() -> list:
     return [
         PageBreak(),
         *hfig(
-            "10. How it is tested",
+            "11. How it is tested",
             0,
             figure(d_test_pyramid(), "Figure 13 — The test pyramid used in this project."),
         ),
@@ -3509,14 +3756,14 @@ def section_testing() -> list:
 def section_reproduce() -> list:
     return [
         PageBreak(),
-        Heading("11. Reproduce and test every phase", 0),
+        Heading("12. Reproduce and test every phase", 0),
         p("Run everything from the repository folder:"),
         code(
             "cd ~/App\\ projects/ledgerline\nmake install          # creates .venv and installs the commands"
         ),
         Heading("All automated checks", 1),
         code(
-            """make ci               # ruff + mypy --strict + all 321 tests   (≈ 2 min; Postgres tests need Docker)
+            """make ci               # ruff + mypy --strict + all 400 tests   (≈ 3 min; Postgres tests need Docker)
 make fixtures-check   # re-record fixtures; fails if they changed
 make vuln             # dependency vulnerability audit
 make guide            # rebuild this PDF""",
@@ -3615,6 +3862,27 @@ make db-down""",
 
 uv run pytest tests/policy -v      # Phase 5 tests only""",
         ),
+        Heading("Phase 5b", 1),
+        code(
+            """./demos/phase5b.sh               # needs Docker for steps 6–9
+# expect: "HTTP 401" without a token · "Not signed in to 127.0.0.1:8093. Run `ledgerline login …`"
+#         · "Signed in to … as alice@example.com (from the ID token)" · "working: private-notes 0.1.0"
+#         · 2 pins · whoami → "Signed in as alice@example.com." · ledger rows with account and named_by
+#         · "✓ chain intact" · "Signed out of … (the server cancelled the tokens)"
+
+# by hand:
+uv run demo-protected --http :8095 --account alice@example.com &
+.venv/bin/ledgerline login http://127.0.0.1:8095/mcp          # the browser opens; the demo approves at once
+.venv/bin/ledgerline connections --check
+.venv/bin/ledgerline pin --yes --http http://127.0.0.1:8095/mcp --lock /tmp/p.lock
+.venv/bin/demo-client --call whoami -- \\
+    .venv/bin/ledgerline proxy stdio --upstream-http http://127.0.0.1:8095/mcp --lock /tmp/p.lock
+.venv/bin/ledgerline logout http://127.0.0.1:8095/mcp
+
+# in the browser: make ui → "Connections" → paste http://127.0.0.1:8095/mcp → Sign in → Check
+
+uv run pytest tests/auth tests/proxy/test_bridge.py tests/api/test_connections.py -v   # Phase 5b tests""",
+        ),
         Heading("Try it with a real AI host (optional)", 2),
         code(
             """.venv/bin/ledgerline pin --yes --lock ~/.ledgerline-demo/weather.lock -- "$PWD/.venv/bin/demo-weather"
@@ -3632,7 +3900,7 @@ claude mcp add weather-via-ledgerline -- "$PWD/.venv/bin/ledgerline" proxy stdio
 
 def section_limits() -> list:
     return [
-        Heading("12. Known limits and what comes next", 0),
+        Heading("13. Known limits and what comes next", 0),
         table(
             ["Limit today", "Addressed in"],
             [
@@ -3654,7 +3922,7 @@ def section_limits() -> list:
                 ],
                 [
                     "Over HTTP, taint is shared by the whole proxy process rather than each `Mcp-Session-Id`",
-                    "Phase 5b / 6",
+                    "Phase 6",
                 ],
                 [
                     "Tool results aren't scanned for secrets or injected instructions; prompts and resources aren't checked",
@@ -3691,6 +3959,18 @@ def section_limits() -> list:
                 [
                     "stdio: client messages queue behind a verification; a server that asks the client something mid-check times out (fails closed)",
                     "Revisit in Phase 6",
+                ],
+                [
+                    "The bridge doesn't relay the legacy (2025-11-25) GET stream for server-initiated messages",
+                    "When a hosted server needs it",
+                ],
+                [
+                    "Servers without dynamic client registration can't be signed in to; there's no way to bring your own client ID",
+                    "A later 5b follow-up",
+                ],
+                [
+                    "The Connections page lists the servers you signed in to, not the ones running bridges use",
+                    "Phase 6 (the UI talks to running proxies)",
                 ],
                 ["One lock file per upstream server; server names are self-reported", "By design (ADR-004)"],
             ],
@@ -3729,6 +4009,22 @@ def section_limits() -> list:
                 [
                     "taint",
                     "A mark on the session once an untrusted tool's output has reached the agent; it stays for the session.",
+                ],
+                [
+                    "bridge",
+                    "Ledgerline run by the host as a local stdio server, talking HTTP to a remote one (`--upstream-http`).",
+                ],
+                [
+                    "ID token",
+                    "A signed note from an OpenID Connect sign-in server saying who signed in; Ledgerline reads the account from it.",
+                ],
+                [
+                    "OAuth sign-in",
+                    "You approve an app in the browser; the app gets a short-lived access token and a refresh token to renew it.",
+                ],
+                [
+                    "upstream account",
+                    "The account at the remote server a bridged call ran as, recorded in `actor.upstream_account`.",
                 ],
                 [
                     "trusted tool",
@@ -3804,6 +4100,7 @@ def build() -> None:
         section_phase3,
         section_phase4,
         section_phase5,
+        section_phase5b,
         section_testing,
         section_reproduce,
         section_limits,

@@ -2,7 +2,7 @@
 
 A guide for learning this codebase well enough to explain any part of it. It covers what each code file does, the order to read them in, how a request moves through the system, and how to debug your way to understanding.
 
-Written against **v0.0.6**: Phases 0 to 5, including the Phase 5 policy work under `src/ledgerline/policy/`. Code links are relative to this file. Where this guide and the code disagree, the code is right.
+Written against **v0.0.7**: Phases 0 to 5b, including the Phase 5 policy work under `src/ledgerline/policy/` and the Phase 5b sign-in work under `src/ledgerline/auth/` and `src/ledgerline/proxy/bridge.py`. The 5b files have no reading sections yet. Code links are relative to this file. Where this guide and the code disagree, the code is right.
 
 Other docs, and when to use them:
 

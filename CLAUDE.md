@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-Ledgerline is an authorization and evidence layer for AI-agent tool calls. It sits as a proxy between an MCP client and an MCP server and checks every message. Today it pins tool definitions, checks every call against a Cedar rulebook (secret findings in the arguments, session taint), and records every tool call and decision in a hash-chained ledger before forwarding it; later phases add human approval, remote-server sign-in, a Merkle log and A2A. The roadmap and per-phase scope live in `docs/roadmap.md`, and decisions are recorded in `docs/adr/`.
+Ledgerline is an authorization and evidence layer for AI-agent tool calls. It sits as a proxy between an MCP client and an MCP server and checks every message. Today it pins tool definitions, checks every call against a Cedar rulebook (secret findings in the arguments, session taint), records every tool call and decision in a hash-chained ledger before forwarding it, and bridges to remote servers that require sign-in; later phases add human approval, a Merkle log and A2A. The roadmap and per-phase scope live in `docs/roadmap.md`, and decisions are recorded in `docs/adr/`.
 
 ## Languages
 
@@ -97,6 +97,15 @@ For UI development with hot reload, run the API with `uv run ledgerline ui --dev
 - `testrunner.py` runs `cases.yaml` (strict YAML loader: duplicate keys rejected) through the real engine.
 - An invalid `--policy` folder stops the proxy (exit 2) before the server starts.
 
+### Remote servers and sign-in (`proxy/bridge.py`, `auth/`)
+
+- `proxy stdio --upstream-http URL` is a **bridge** (ADR-010): the host launches it as a stdio server and it talks Streamable HTTP upstream, through the same chain. A proxy can't pass an OAuth sign-in through (RFC 8707 binds tokens to the server's address), so Ledgerline signs in itself.
+- `auth/oauth.py` wraps the MCP SDK's `OAuthClientProvider`: `login()` (browser, one-shot `127.0.0.1` listener), `logout()` (RFC 7009 revoke), `bridge_auth()` (silent renewal). Signing in is an explicit step (`ledgerline login` or the Lab's Connections page); the bridge never opens a browser.
+- **Tokens live only in the OS keychain** (`auth/keychain.py`, `keyring`): never in files, logs, argv, the ledger, API responses or check results. `~/.ledgerline/connections.json` holds URLs and accounts, no secrets. Tests use `tests/memory_keyring.py` (`keychain` fixture); Playwright runs the UI with a throwaway `HOME` and `PYTHON_KEYRING_BACKEND=tests.memory_keyring.MemoryKeyring`.
+- `auth/identity.py` (ADR-013): the account comes from the ID token (iss/aud/exp checked), else userinfo, else unknown. Ledgerline never adds the `openid` scope (SDK servers refuse unregistered scopes) and never decodes the access token. It lands in ledger format 0.3 as `actor.upstream_account`.
+- `auth/check.py`: `check_sign_in()` connects once as the bridge would and returns working / needs_sign_in / refused / unreachable / failed. Used by `connections --check` and `POST /api/connections/check`.
+- `demo-protected` (`demo/servers/protected.py` + `demo/fake_oauth.py`) is a loopback-only server with its own fake authorization server that approves everyone as `--account`.
+
 ### Ledger (`ledger/`)
 
 - `LedgerInterceptor` **wraps** the inner chain (it is not one more link): it takes the chain's final decision on each `tools/call`, appends a `request` entry (including blocks, as `deny` with the control), and only then returns the decision, so the proxy forwards after the commit. A failed write returns `Block` with control `ledger` (fail closed). Replies produce a linked `outcome` entry.
@@ -153,6 +162,6 @@ Each phase ends with:
 - a `CHANGELOG.md` entry;
 - the guide extended (`make guide`);
 - the roadmap status updated;
-- a `__version__` bump and the next patch tag (Phase 5 → v0.0.6).
+- a `__version__` bump and the next patch tag (Phase 5b → v0.0.7).
 
 From Phase 3 on, every phase also ships a UI slice (feature IDs `UI-xx` in `docs/research/ui-research.md`) with a Playwright test for its main flow.

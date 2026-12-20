@@ -20,7 +20,7 @@ Ledgerline sits between an AI agent and the tools it uses (MCP servers). It chec
 
 </div>
 
-> **Status: v0.0.6, pre-alpha.** Not ready for production use.
+> **Status: v0.0.7, pre-alpha.** Not ready for production use.
 
 ---
 
