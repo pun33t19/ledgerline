@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./client";
 import type {
+  CheckResult,
   Connections,
   Controls,
   Coverage,
@@ -85,3 +86,4 @@ function useConnectionAction<T>(path: string) {
 export const useSignIn = () => useConnectionAction<SignInStarted>("/api/connections/sign-in");
 export const useCancelSignIn = () => useConnectionAction<void>("/api/connections/cancel");
 export const useSignOut = () => useConnectionAction<SignedOut>("/api/connections/sign-out");
+export const useCheck = () => useConnectionAction<CheckResult>("/api/connections/check");

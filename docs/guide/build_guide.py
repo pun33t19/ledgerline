@@ -1227,6 +1227,10 @@ FILES: dict[str, tuple[str, str]] = {
         "5b",
         "Signing in to remote MCP servers: an explicit step, tokens in the keychain.",
     ),
+    "src/ledgerline/auth/check.py": (
+        "5b",
+        "Check a saved sign-in: connect once as the bridge would and say whether the server still accepts it.",
+    ),
     "src/ledgerline/auth/identity.py": (
         "5b",
         "Which account a sign-in is: checks an ID token's claims, picks a readable name (ADR-013).",
@@ -1266,6 +1270,10 @@ FILES: dict[str, tuple[str, str]] = {
         "API security (token, Host, Origin, headers), runs, WebSocket stream, UI serving.",
     ),
     "tests/auth/__init__.py": ("5b", "Marks tests/auth as a package."),
+    "tests/auth/test_check.py": (
+        "5b",
+        "Check results: working, renewed, revoked by the server, unreachable, no token in the result, the CLI.",
+    ),
     "tests/auth/test_identity.py": (
         "5b",
         "ID tokens meant for us or not, the name picked from claims, where a token may be sent.",

@@ -51,3 +51,4 @@ export type Connections = S["Connections"];
 export type ConnectionInfo = S["ConnectionInfo"];
 export type SignInStarted = S["SignInStarted"];
 export type SignedOut = S["SignedOut"];
+export type CheckResult = S["CheckResult"];

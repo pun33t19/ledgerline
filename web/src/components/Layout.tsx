@@ -32,8 +32,19 @@ export function Layout() {
   const nav = useRef<HTMLElement>(null);
   const { pathname } = useLocation();
   useEffect(() => {
-    const current = nav.current?.querySelector('[aria-current="page"]');
-    if (current && pathname) current.scrollIntoView({ block: "nearest", inline: "nearest" });
+    // Sideways only: scrollIntoView would also move the page up to the header.
+    const show = () => {
+      const bar = nav.current;
+      const link = bar?.querySelector('[aria-current="page"]');
+      if (!bar || !link) return;
+      const a = link.getBoundingClientRect();
+      const b = bar.getBoundingClientRect();
+      if (a.right > b.right) bar.scrollLeft += a.right - b.right;
+      else if (a.left < b.left) bar.scrollLeft -= b.left - a.left;
+    };
+    if (pathname) show();
+    window.addEventListener("resize", show);
+    return () => window.removeEventListener("resize", show);
   }, [pathname]);
 
   return (

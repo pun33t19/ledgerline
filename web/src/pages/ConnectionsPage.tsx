@@ -1,17 +1,39 @@
-import { useId, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { ApiError, apiMessage } from "../api/client";
-import { useCancelSignIn, useConnections, useSignIn, useSignOut } from "../api/queries";
+import { useCancelSignIn, useCheck, useConnections, useSignIn, useSignOut } from "../api/queries";
 import type { ConnectionInfo } from "../api/types";
-import { accountLine, type RowState, rowState, signedOutMessage } from "../lib/connections";
+import {
+  accountLine,
+  CHECK_EVERY_MS,
+  checkLine,
+  needsCheck,
+  type RowState,
+  rowState,
+  signedOutMessage,
+} from "../lib/connections";
 import { Problem } from "./Problem";
 
-// A sign-in that waits for you takes the accent: amber means a person.
+// A sign-in that waits for you takes the accent: amber means a person. "Signed in" without a check is
+// only what's saved here, so it stays untinted until the server confirms it.
 const STATUS: Record<RowState, { text: string; chip: string }> = {
-  "signed-in": { text: "Signed in", chip: "chip-ok" },
+  "signed-in": { text: "Signed in", chip: "" },
+  working: { text: "Working", chip: "chip-ok" },
+  expired: { text: "Sign-in expired", chip: "chip-bad" },
+  refused: { text: "Refused", chip: "chip-bad" },
+  unreachable: { text: "Unreachable", chip: "chip-bad" },
+  "check-failed": { text: "Check failed", chip: "chip-bad" },
   waiting: { text: "Waiting for you", chip: "chip-accent" },
   failed: { text: "Didn't finish", chip: "chip-bad" },
   "signed-out": { text: "Not signed in", chip: "" },
 };
+const SIGNED_IN: ReadonlySet<RowState> = new Set([
+  "signed-in",
+  "working",
+  "expired",
+  "refused",
+  "unreachable",
+  "check-failed",
+]);
 
 function when(iso: string | null): string | null {
   if (!iso) return null;
@@ -24,14 +46,18 @@ function when(iso: string | null): string | null {
 interface RowProps {
   server: ConnectionInfo;
   busy: boolean;
+  checking: boolean;
+  onCheck: (url: string) => void;
   onSignIn: (url: string) => void;
   onCancel: (url: string) => void;
   onSignOut: (server: ConnectionInfo) => void;
 }
 
-function ServerRow({ server, busy, onSignIn, onCancel, onSignOut }: RowProps) {
+function ServerRow({ server, busy, checking, onCheck, onSignIn, onCancel, onSignOut }: RowProps) {
   const state = rowState(server);
-  const status = STATUS[state];
+  // Ledgerline asking the server is the instrument at work: cool.
+  const status = checking ? { text: "Checking…", chip: "chip-cool" } : STATUS[state];
+  const check = server.last_check ? checkLine(server.last_check) : null;
   const account = accountLine(server);
   const since = when(server.signed_in_at);
 
@@ -53,6 +79,9 @@ function ServerRow({ server, busy, onSignIn, onCancel, onSignOut }: RowProps) {
             {account.source && <span className="text-muted"> · {account.source}</span>}
             {since && <span className="text-muted"> · signed in {since}</span>}
           </p>
+        )}
+        {check && (
+          <p className={`mt-1 text-sm ${check.problem ? "text-loss" : "text-muted"}`}>{check.text}</p>
         )}
         {state === "waiting" && (
           <p className="mt-2 text-sm text-ink-2">
@@ -86,8 +115,16 @@ function ServerRow({ server, busy, onSignIn, onCancel, onSignOut }: RowProps) {
             </button>
           </>
         )}
-        {state === "signed-in" && (
+        {SIGNED_IN.has(state) && (
           <>
+            <button
+              type="button"
+              className="btn"
+              disabled={busy || checking}
+              onClick={() => onCheck(server.url)}
+            >
+              Check
+            </button>
             <button type="button" className="btn" disabled={busy} onClick={() => onSignIn(server.url)}>
               Sign in again
             </button>
@@ -111,9 +148,40 @@ export function ConnectionsPage() {
   const signIn = useSignIn();
   const cancel = useCancelSignIn();
   const signOut = useSignOut();
+  const { mutateAsync: askServer } = useCheck();
   const ids = useId();
   const [address, setAddress] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
+  const [checking, setChecking] = useState<ReadonlySet<string>>(new Set());
+  const started = useRef(new Map<string, number>()); // when each check began, so one isn't asked twice
+
+  const runCheck = useCallback(
+    (url: string) => {
+      started.current.set(url, Date.now());
+      setChecking((now) => new Set(now).add(url));
+      askServer(url)
+        .catch(() => undefined) // a refused check (a sign-in in progress) changes nothing on the row
+        .finally(() =>
+          setChecking((now) => {
+            const next = new Set(now);
+            next.delete(url);
+            return next;
+          }),
+        );
+    },
+    [askServer],
+  );
+
+  // Ask every signed-in server once when the page opens (and again after a minute), so "Signed in"
+  // is what the server says, not only what's saved here.
+  useEffect(() => {
+    for (const server of connections.data?.servers ?? []) {
+      const began = started.current.get(server.url);
+      if (needsCheck(server) && (began === undefined || Date.now() - began >= CHECK_EVERY_MS)) {
+        runCheck(server.url);
+      }
+    }
+  }, [connections.data, runCheck]);
 
   if (connections.error) return <Problem error={connections.error} />;
   const data = connections.data;
@@ -125,6 +193,7 @@ export function ConnectionsPage() {
 
   const startSignIn = (url: string) => {
     setNotice(null);
+    started.current.delete(url); // a new sign-in gets checked as soon as it lands
     signIn.mutate(url, { onSuccess: () => setAddress("") });
   };
   const startSignOut = (server: ConnectionInfo) => {
@@ -203,6 +272,8 @@ export function ConnectionsPage() {
                 key={server.url}
                 server={server}
                 busy={busy}
+                checking={checking.has(server.url)}
+                onCheck={runCheck}
                 onSignIn={startSignIn}
                 onCancel={(url) => cancel.mutate(url)}
                 onSignOut={startSignOut}

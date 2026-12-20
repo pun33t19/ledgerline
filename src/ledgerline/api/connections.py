@@ -22,6 +22,7 @@ import httpx2
 from mcp.client.auth.exceptions import OAuthFlowError
 from pydantic import BaseModel, Field
 
+from ledgerline.auth.check import CheckResult, check_sign_in
 from ledgerline.auth.identity import Account
 from ledgerline.auth.keychain import KeychainError, SavedSignIn, check_keychain, connections
 from ledgerline.auth.oauth import LoginError, login, logout, safe_endpoint
@@ -49,6 +50,9 @@ class ConnectionInfo(BaseModel):
     account: str | None
     account_source: Literal["id_token", "userinfo", "none"]
     sign_in: SignInState | None = Field(description="A sign-in started from the page, if one is going on.")
+    last_check: CheckResult | None = Field(
+        description="The server's last answer on whether it still accepts the sign-in (kept in memory)."
+    )
 
 
 class Connections(BaseModel):
@@ -113,6 +117,25 @@ class SignIns:
     def __init__(self) -> None:
         self.tg: anyio.abc.TaskGroup | None = None
         self.jobs: dict[str, _SignIn] = {}
+        self.checks: dict[str, CheckResult] = {}  # last answer per server, this process only
+        self._checking: dict[str, anyio.Lock] = {}
+
+    async def check(self, url: str) -> CheckResult:
+        """Ask the server whether it still accepts the saved sign-in; one check per server at a time."""
+        current = self.jobs.get(url)
+        if current is not None and current.error is None and not current.done:
+            raise SignInFailed("A sign-in to this server is in progress; check it once that's done.")
+        lock = self._checking.setdefault(url, anyio.Lock())
+        if lock.locked():  # a check is already running: share its answer
+            async with lock:
+                if url in self.checks:
+                    return self.checks[url]
+        async with lock:
+            self.checks[url] = await check_sign_in(url)
+            return self.checks[url]
+
+    def forget_check(self, url: str) -> None:
+        self.checks.pop(url, None)
 
     async def start(self, url: str) -> str:
         """Start signing in to ``url`` and return the link the person opens to approve it."""
@@ -157,6 +180,7 @@ class SignIns:
         job.settled.set()
         if job.error is None and self.jobs.get(url) is job:
             del self.jobs[url]  # signed in (or cancelled): the list now says so
+            self.forget_check(url)  # an earlier answer was about the old sign-in
 
 
 def _reason(url: str, error: BaseException) -> str:
@@ -219,6 +243,7 @@ async def list_connections(sign_ins: SignIns) -> Connections:
                 account=account.name if account and signed_in else None,
                 account_source=account.source if account and signed_in else "none",
                 sign_in=job.state() if job is not None else None,
+                last_check=sign_ins.checks.get(url) if signed_in else None,
             )
         )
     return Connections(servers=servers, keychain_problem=problem)
@@ -226,4 +251,5 @@ async def list_connections(sign_ins: SignIns) -> Connections:
 
 async def sign_out(sign_ins: SignIns, url: str) -> SignedOut:
     sign_ins.cancel(url)
+    sign_ins.forget_check(url)
     return SignedOut(revoked=await logout(url))

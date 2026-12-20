@@ -38,6 +38,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/connections/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check Connection */
+        post: operations["check_connection_api_connections_check_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/connections/sign-in": {
         parameters: {
             query?: never;
@@ -281,6 +298,34 @@ export interface components {
              */
             type: "alert";
         };
+        /** CheckResult */
+        CheckResult: {
+            /**
+             * Checked At
+             * @description When, RFC 3339 UTC.
+             */
+            checked_at: string;
+            /**
+             * Detail
+             * @description One plain sentence for anything but 'working'.
+             */
+            detail: string | null;
+            /**
+             * Renewed
+             * @description The access token had run out and was renewed during the check.
+             */
+            renewed: boolean;
+            /**
+             * Server
+             * @description The server's own name and version, when it answered.
+             */
+            server: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "working" | "needs_sign_in" | "refused" | "unreachable" | "failed";
+        };
         /** ConnectionInfo */
         ConnectionInfo: {
             /** Account */
@@ -292,6 +337,8 @@ export interface components {
             account_source: "id_token" | "userinfo" | "none";
             /** Host */
             host: string;
+            /** @description The server's last answer on whether it still accepts the sign-in (kept in memory). */
+            last_check: components["schemas"]["CheckResult"] | null;
             /** @description A sign-in started from the page, if one is going on. */
             sign_in: components["schemas"]["SignInState"] | null;
             /** Signed In */
@@ -1198,6 +1245,39 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    check_connection_api_connections_check_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServerUrl"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckResult"];
+                };
             };
             /** @description Validation Error */
             422: {

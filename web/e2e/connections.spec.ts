@@ -24,10 +24,15 @@ test.describe("Connections", () => {
     await expect(tab.getByText("Signed in. Ledgerline has saved your sign-in.")).toBeVisible();
     await tab.close();
 
-    // The page updates on its own.
-    await expect(server.getByText("Signed in", { exact: true })).toBeVisible();
+    // The page updates on its own, then asks the server whether it accepts the sign-in.
     await expect(server.getByText("alice@example.com")).toBeVisible();
     await expect(server.getByText("from the ID token")).toBeVisible();
+    await expect(server.getByText("Working", { exact: true })).toBeVisible();
+    await expect(server.getByText(/checked at .+ · private-notes 0\.1\.0/)).toBeVisible();
+
+    // Checking again on demand.
+    await server.getByRole("button", { name: "Check" }).click();
+    await expect(server.getByText("Working", { exact: true })).toBeVisible();
 
     await server.getByRole("button", { name: "Sign out" }).click();
     await expect(page.getByText(`Signed out of ${HOST}. The server cancelled the tokens`)).toBeVisible();

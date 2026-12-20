@@ -153,3 +153,56 @@ def test_the_connections_api_needs_the_lab_token() -> None:
     with make_client() as client:
         assert client.get("/api/connections").status_code == 401
         assert client.post("/api/connections/sign-in", json={"url": ELSEWHERE}).status_code == 401
+
+
+# --- Check: does the server still accept the sign-in? ---------------------------------------
+
+
+def check(client: TestClient, url: str) -> dict[str, Any]:
+    response = client.post("/api/connections/check", json={"url": url}, headers=AUTH)
+    assert response.status_code == 200
+    return dict(response.json())
+
+
+def test_check_tells_a_working_sign_in_from_a_revoked_one(
+    keychain: MemoryKeyring, http_server: Spawn
+) -> None:
+    url = http_server("demo-protected")
+    with make_client() as client:
+        approve(client.post("/api/connections/sign-in", json={"url": url}, headers=AUTH).json()["link"])
+        wait_for(client, url, lambda s: s["signed_in"])
+        assert row(client, url)["last_check"] is None  # never checked yet
+
+        working = check(client, url)
+        assert (working["state"], working["server"]) == ("working", "private-notes 0.1.0")
+        assert row(client, url)["last_check"] == working  # remembered for the list
+
+        # The server forgets the sign-in; the keychain still has it: only a check can tell.
+        refresh = json.loads(keychain.items[("ledgerline", f"{url} tokens")])["token"]["refresh_token"]
+        app = json.loads(keychain.items[("ledgerline", f"{url} client")])
+        form = {"client_id": app["client_id"], "client_secret": app.get("client_secret", "")}
+        form["token"] = refresh
+        httpx2.post(url.replace("/mcp", "/revoke"), data=form).raise_for_status()
+        assert row(client, url)["signed_in"] is True
+
+        expired = check(client, url)
+        assert expired["state"] == "needs_sign_in"
+        assert row(client, url)["last_check"]["state"] == "needs_sign_in"
+
+        client.post("/api/connections/sign-out", json={"url": url}, headers=AUTH)
+        assert servers(client) == []
+
+
+def test_a_new_sign_in_forgets_the_old_check(keychain: MemoryKeyring, http_server: Spawn) -> None:
+    url = http_server("demo-protected")
+    with make_client() as client:
+        approve(client.post("/api/connections/sign-in", json={"url": url}, headers=AUTH).json()["link"])
+        wait_for(client, url, lambda s: s["signed_in"])
+        check(client, url)
+
+        link = client.post("/api/connections/sign-in", json={"url": url}, headers=AUTH).json()["link"]
+        checking = client.post("/api/connections/check", json={"url": url}, headers=AUTH)
+        assert checking.status_code == 409  # not while a sign-in is going on
+        approve(link)
+        again = wait_for(client, url, lambda s: s["signed_in"] and s["sign_in"] is None)
+        assert again["last_check"] is None

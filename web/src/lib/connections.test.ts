@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { ConnectionInfo } from "../api/types";
-import { accountLine, rowState, signedOutMessage } from "./connections";
+import type { CheckResult, ConnectionInfo } from "../api/types";
+import { accountLine, checkLine, needsCheck, rowState, signedOutMessage } from "./connections";
 
 const server = (changes: Partial<ConnectionInfo> = {}): ConnectionInfo => ({
   url: "http://127.0.0.1:8095/mcp",
@@ -10,6 +10,16 @@ const server = (changes: Partial<ConnectionInfo> = {}): ConnectionInfo => ({
   account: "alice@example.com",
   account_source: "id_token",
   sign_in: null,
+  last_check: null,
+  ...changes,
+});
+
+const checked = (changes: Partial<CheckResult> = {}): CheckResult => ({
+  state: "working",
+  detail: null,
+  server: "private-notes 0.1.0",
+  renewed: false,
+  checked_at: "2026-12-20T10:05:00Z",
   ...changes,
 });
 
@@ -21,6 +31,45 @@ describe("rowState", () => {
       "waiting",
     );
     expect(rowState(server({ sign_in: { state: "failed", link: null, error: "no" } }))).toBe("failed");
+  });
+
+  it("lets the server's last answer override 'a token is saved here'", () => {
+    expect(rowState(server({ last_check: checked() }))).toBe("working");
+    expect(rowState(server({ last_check: checked({ state: "needs_sign_in" }) }))).toBe("expired");
+    expect(rowState(server({ last_check: checked({ state: "refused" }) }))).toBe("refused");
+    expect(rowState(server({ last_check: checked({ state: "unreachable" }) }))).toBe("unreachable");
+    expect(rowState(server({ last_check: checked({ state: "failed" }) }))).toBe("check-failed");
+    const waiting = { state: "waiting" as const, link: "http://x", error: null };
+    expect(rowState(server({ last_check: checked(), sign_in: waiting }))).toBe("waiting");
+  });
+});
+
+describe("needsCheck", () => {
+  const at = Date.parse("2026-12-20T10:05:00Z");
+  it("checks a signed-in server it hasn't asked in the last minute", () => {
+    expect(needsCheck(server(), at)).toBe(true);
+    expect(needsCheck(server({ last_check: checked() }), at + 30_000)).toBe(false);
+    expect(needsCheck(server({ last_check: checked() }), at + 60_000)).toBe(true);
+  });
+
+  it("never checks a server that isn't signed in or is mid sign-in", () => {
+    expect(needsCheck(server({ signed_in: false }), at)).toBe(false);
+    const waiting = { state: "waiting" as const, link: "http://x", error: null };
+    expect(needsCheck(server({ sign_in: waiting }), at)).toBe(false);
+  });
+});
+
+describe("checkLine", () => {
+  it("names the server and says when a token was renewed", () => {
+    const line = checkLine(checked({ renewed: true }));
+    expect(line.problem).toBe(false);
+    expect(line.text).toMatch(/^checked at .+ · private-notes 0\.1\.0 · renewed the token$/);
+  });
+
+  it("gives the reason when the sign-in isn't working", () => {
+    const line = checkLine(checked({ state: "needs_sign_in", detail: "Sign in again.", server: null }));
+    expect(line.problem).toBe(true);
+    expect(line.text).toMatch(/^Sign in again\. \(checked at .+\)$/);
   });
 });
 

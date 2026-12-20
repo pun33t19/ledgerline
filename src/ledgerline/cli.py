@@ -199,7 +199,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     logout = commands.add_parser("logout", help="sign out of a remote MCP server and delete its tokens")
     logout.add_argument("url", metavar="URL")
-    commands.add_parser("connections", help="list the remote servers you are signed in to")
+    listing = commands.add_parser("connections", help="list the remote servers you are signed in to")
+    listing.add_argument(
+        "--check",
+        action="store_true",
+        help="ask each server whether it still accepts the sign-in (renews it if needed; no browser)",
+    )
 
     verify = commands.add_parser("verify", help="check that a ledger chain is intact")
     source = verify.add_mutually_exclusive_group(required=True)
@@ -465,8 +470,9 @@ def run_logout(args: argparse.Namespace, out: TextIO | None = None) -> int:
     return 0
 
 
-def run_connections(out: TextIO | None = None) -> int:
+def run_connections(out: TextIO | None = None, *, check: bool = False) -> int:
     out = out or sys.stdout
+    from ledgerline.auth.check import check_sign_in
     from ledgerline.auth.identity import UNKNOWN, Account
     from ledgerline.auth.keychain import connections
 
@@ -478,7 +484,24 @@ def run_connections(out: TextIO | None = None) -> int:
         account = Account.from_saved(info) if isinstance(info, dict) else UNKNOWN
         when = info.get("signed_in_at", "?") if isinstance(info, dict) else "?"
         print(f"{url}  signed in {when}  as {describe_account(account)}", file=out)
+        if check:
+            print(f"    {describe_check(anyio.run(check_sign_in, url))}", file=out)
     return 0
+
+
+def describe_check(result: Any) -> str:
+    """One line for ``connections --check``: the result, then why or what answered."""
+    label = {
+        "working": "working",
+        "needs_sign_in": "needs sign-in",
+        "refused": "refused",
+        "unreachable": "unreachable",
+        "failed": "check failed",
+    }[result.state]
+    if result.state == "working":
+        extra = [result.server or "the server answered", "renewed the token" if result.renewed else ""]
+        return f"{label}: " + ", ".join(e for e in extra if e)
+    return f"{label}: {result.detail}"
 
 
 def describe_account(account: Any) -> str:
@@ -707,7 +730,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "logout":
             return run_logout(args)
         if args.command == "connections":
-            return run_connections()
+            return run_connections(check=args.check)
         if args.command == "verify":
             return run_verify(args)
         if args.command == "ledger":

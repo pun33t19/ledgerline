@@ -13,6 +13,7 @@
     POST /api/policy/evaluate           what the rulebook would decide for a call (nothing is run or recorded)
     GET  /api/connections               servers you're signed in to and sign-ins in progress (no tokens)
     POST /api/connections/sign-in       start signing in to a server → the link to approve it at
+    POST /api/connections/check         ask the server whether it still accepts the saved sign-in
     POST /api/connections/cancel        stop a sign-in that is waiting, or forget one that failed
     POST /api/connections/sign-out      cancel the tokens with the server and delete them here
 
@@ -54,6 +55,7 @@ from ledgerline.api.connections import (
     sign_out,
 )
 from ledgerline.api.security import SESSION_COOKIE, LocalGuard, LocalGuardMiddleware
+from ledgerline.auth.check import CheckResult
 from ledgerline.ledger.verify import VerifyResult, verify_chain
 from ledgerline.policy.bundle import PolicyBundle, PolicyError, load_bundle
 from ledgerline.policy.detector import Finding, scan
@@ -443,6 +445,13 @@ def create_app(guard: LocalGuard, static_dir: Path = STATIC_DIR, policy_dir: Pat
             return SignInStarted(link=await sign_ins.start(url))
         except SignInFailed as e:
             raise HTTPException(502, str(e)) from None
+
+    @app.post("/api/connections/check")
+    async def check_connection(body: ServerUrl) -> CheckResult:
+        try:
+            return await sign_ins.check(body.url.strip())
+        except SignInFailed as e:
+            raise HTTPException(409, str(e)) from None
 
     @app.post("/api/connections/cancel", status_code=204)
     async def cancel_sign_in(body: ServerUrl) -> None:
