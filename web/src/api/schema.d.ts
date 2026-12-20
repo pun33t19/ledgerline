@@ -174,6 +174,8 @@ export interface components {
              * @description Who delegated to whom, outermost first (user, then agent). Phase 10 extends it.
              */
             on_behalf_of_chain: string[];
+            /** @description Set from 0.3: the remote account a bridged call was signed in as; null without a sign-in. */
+            upstream_account?: components["schemas"]["UpstreamAccount"] | null;
             /**
              * User
              * @description The person the agent acts for, if known.
@@ -366,7 +368,7 @@ export interface components {
              * Schema Version
              * @enum {string}
              */
-            schema_version: "0.1" | "0.2";
+            schema_version: "0.1" | "0.2" | "0.3";
             /**
              * Seq
              * @description Position in the run's chain, from 1, with no gaps.
@@ -967,6 +969,20 @@ export interface components {
             name: string;
             /** Sha256 */
             sha256: string;
+        };
+        /** UpstreamAccount */
+        UpstreamAccount: {
+            /**
+             * Account
+             * @description The account at the remote server (an email, user name or id); null if it never said. Never a token.
+             */
+            account: string | null;
+            /**
+             * Source
+             * @description Who said so: the sign-in's ID token, the userinfo endpoint, or nobody (ADR-013).
+             * @enum {string}
+             */
+            source: "id_token" | "userinfo" | "none";
         };
         /** ValidationError */
         ValidationError: {

@@ -4,7 +4,8 @@ Each remote server gets two keychain items under the service ``ledgerline``,
 keyed by the server's URL: its tokens (with the moment they expire) and the
 app registration Ledgerline made with it. Nothing secret is ever written to a
 file. A keychain can't be listed portably, so the servers you are signed in to
-are also kept in ``~/.ledgerline/connections.json``: URL and time only.
+are also kept in ``~/.ledgerline/connections.json``: URL, time, and which
+account it is when the server said (ADR-013).
 
 ``SavedSignIn`` is the MCP SDK's ``TokenStorage``, so the SDK's OAuth provider
 reads and writes these items directly.
@@ -25,6 +26,8 @@ import keyring
 import keyring.backends.fail
 import keyring.errors
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
+
+from ledgerline.auth.identity import UNKNOWN, Account
 
 SERVICE = "ledgerline"
 
@@ -129,7 +132,7 @@ class SavedSignIn:
 
 
 def connections() -> dict[str, dict[str, Any]]:
-    """URL → {"signed_in_at": …, "account": …} for every server you are signed in to."""
+    """URL → {"signed_in_at", "account", "account_source"} for every server you are signed in to."""
     try:
         data = json.loads(connections_file().read_text(encoding="utf-8"))
     except (FileNotFoundError, ValueError):
@@ -158,9 +161,27 @@ def _remember(url: str) -> None:
     if url not in servers:
         servers[url] = {
             "signed_in_at": datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z"),
-            "account": None,  # which account isn't known to the client yet (Phase 5b slice 4)
+            **_account_fields(UNKNOWN),  # set by remember_account once login knows (ADR-013)
         }
         _save_connections(servers)
+
+
+def remember_account(url: str, account: Account) -> None:
+    """Note which account the sign-in for ``url`` is. Does nothing if not signed in."""
+    servers = connections()
+    if isinstance(entry := servers.get(url), dict):
+        entry.update(_account_fields(account))
+        _save_connections(servers)
+
+
+def saved_account(url: str) -> Account | None:
+    """The account noted for ``url``; None if not signed in there."""
+    entry = connections().get(url)
+    return Account.from_saved(entry) if isinstance(entry, dict) else None
+
+
+def _account_fields(account: Account) -> dict[str, Any]:
+    return {"account": account.name, "account_source": account.source}
 
 
 def _forget(url: str) -> None:

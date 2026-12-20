@@ -6,7 +6,8 @@ registration, PKCE, tokens, refresh). Ledgerline supplies where tokens are kept
 listener on ``127.0.0.1`` that the browser returns to.
 
 - ``login``: the explicit step. Opens the browser, waits (up to 5 minutes) for
-  the person to approve, saves the tokens.
+  the person to approve, saves the tokens, and notes which account it is
+  (ID token, then userinfo, else unknown: ADR-013).
 - ``bridge_auth``: what the bridge uses. A saved sign-in, renewed silently, and
   never a browser: without one, the bridge tells the person how to sign in.
 - ``logout``: cancels the tokens with the server where it allows that, then
@@ -15,9 +16,12 @@ listener on ``127.0.0.1`` that the browser returns to.
 
 from __future__ import annotations
 
+import json
 import logging
 import webbrowser
 from collections.abc import Callable
+from ipaddress import ip_address
+from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import anyio
@@ -29,13 +33,15 @@ from mcp.client.auth.exceptions import OAuthFlowError
 from mcp.client.auth.utils import (
     build_oauth_authorization_server_metadata_discovery_urls,
     build_protected_resource_metadata_discovery_urls,
+    issuers_match,
 )
 from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.auth import AuthorizationCodeResult, OAuthClientMetadata
 from pydantic import AnyUrl
 
 from ledgerline import __version__
-from ledgerline.auth.keychain import KeychainError, SavedSignIn, check_keychain
+from ledgerline.auth.identity import UNKNOWN, Account, from_id_token, name_from_claims
+from ledgerline.auth.keychain import KeychainError, SavedSignIn, check_keychain, remember_account
 
 log = logging.getLogger("ledgerline.auth")
 
@@ -212,8 +218,8 @@ async def login(
     open_browser: Opener = webbrowser.open,
     wait_seconds: float = LOGIN_TIMEOUT_SECONDS,
     say: Callable[[str], None] = print,
-) -> None:
-    """Sign in to ``url`` afresh and save the result in the keychain."""
+) -> Account:
+    """Sign in to ``url`` afresh, save the result in the keychain, and say which account it is."""
     check_keychain()
     storage = SavedSignIn(url)
     await storage.forget()  # a fresh sign-in, and a fresh registration for this return address
@@ -234,12 +240,31 @@ async def login(
     provider = _SavedProvider(
         url, storage, redirect, redirect_handler=redirect_handler, callback_handler=callback_handler
     )
+    id_tokens: list[str] = []
+
+    async def keep_id_token(response: httpx2.Response) -> None:
+        """The SDK drops the token response's ``id_token``, so it is read here, as the reply passes by."""
+        metadata = provider.context.oauth_metadata
+        if (
+            metadata is None
+            or response.request.method != "POST"
+            or response.request.url != httpx2.URL(str(metadata.token_endpoint))
+            or response.status_code != 200
+        ):
+            return
+        try:
+            body = json.loads(await response.aread())
+        except ValueError:
+            return  # the SDK reports a bad token response itself
+        if isinstance(body, dict) and isinstance(token := body.get("id_token"), str):
+            id_tokens.append(token)
+
     try:
         async with anyio.create_task_group() as tg:
             tg.start_soon(callback.serve)  # listening before the browser opens
             # Connecting is enough: the server answers 401 and the SDK runs the sign-in.
             async with (
-                httpx2.AsyncClient(auth=provider) as http,
+                httpx2.AsyncClient(auth=provider, event_hooks={"response": [keep_id_token]}) as http,
                 Client(streamable_http_client(url, http_client=http)),
             ):
                 pass
@@ -250,6 +275,91 @@ async def login(
         await listener.aclose()
     if not await storage.exists():
         raise LoginError(f"{url} didn't ask for a sign-in, so there is nothing to save")
+    account = await _which_account(url, provider, storage, id_tokens[-1] if id_tokens else None)
+    await anyio.to_thread.run_sync(remember_account, url, account)
+    return account
+
+
+# --- which account (ADR-013) -------------------------------------------------------------
+
+
+async def _which_account(
+    url: str, provider: OAuthClientProvider, storage: SavedSignIn, id_token: str | None
+) -> Account:
+    """Ask the ID token, then userinfo. Never fails the sign-in: unknown is an answer too."""
+    metadata, client = provider.context.oauth_metadata, provider.context.client_info
+    if metadata is None or client is None or client.client_id is None:
+        return UNKNOWN  # no verified sign-in server to check an answer against
+    issuer = str(metadata.issuer)
+    if id_token and (name := from_id_token(id_token, issuer=issuer, client_id=client.client_id)):
+        return Account(name, "id_token")
+    tokens = await storage.get_tokens()
+    if tokens is None:
+        return UNKNOWN
+    try:
+        name = await _userinfo(url, issuer, tokens.access_token)
+    except (httpx2.HTTPError, ValueError) as e:
+        log.info("couldn't ask %s which account signed in (%s)", url, type(e).__name__)
+        name = None
+    return Account(name, "userinfo") if name else UNKNOWN
+
+
+async def _userinfo(url: str, issuer: str, access_token: str) -> str | None:
+    """The account the sign-in server's userinfo endpoint names, if it has one and answers."""
+    async with httpx2.AsyncClient(timeout=15.0) as http:
+        for document in await _auth_server_documents(http, url):
+            endpoint, named = document.get("userinfo_endpoint"), document.get("issuer")
+            if not isinstance(endpoint, str) or not isinstance(named, str):
+                continue
+            if not issuers_match(named, issuer):
+                continue  # another server's document: never send it the token
+            if not _safe_endpoint(endpoint):
+                log.info("not sending the token to %s: it must be https (or http on loopback)", endpoint)
+                return None
+            response = await http.get(
+                endpoint, headers={"authorization": f"Bearer {access_token}", "accept": "application/json"}
+            )
+            if response.status_code != 200:
+                return None  # e.g. the token is only for the MCP server (RFC 8707)
+            claims = response.json()
+            return name_from_claims(claims) if isinstance(claims, dict) else None
+    return None
+
+
+def _safe_endpoint(url: str) -> bool:
+    """https, or http to this machine only: where a bearer token may be sent (OAuth 2.1)."""
+    parts = urlsplit(url)
+    if parts.scheme == "https":
+        return True
+    if parts.scheme != "http" or not parts.hostname:
+        return False
+    if parts.hostname == "localhost":
+        return True
+    try:
+        return ip_address(parts.hostname).is_loopback
+    except ValueError:
+        return False
+
+
+async def _auth_server_documents(http: httpx2.AsyncClient, url: str) -> list[dict[str, Any]]:
+    """The sign-in server's metadata documents for ``url`` (RFC 9728, then RFC 8414 / OIDC discovery).
+
+    Raw JSON, because the SDK's metadata model drops fields Ledgerline needs (``userinfo_endpoint``).
+    """
+    auth_server: str | None = None
+    for candidate in build_protected_resource_metadata_discovery_urls(None, url):
+        response = await http.get(candidate)
+        if response.status_code == 200:
+            resource = response.json()
+            servers = resource.get("authorization_servers") if isinstance(resource, dict) else None
+            auth_server = str(servers[0]) if isinstance(servers, list) and servers else None
+            break
+    documents: list[dict[str, Any]] = []
+    for candidate in build_oauth_authorization_server_metadata_discovery_urls(auth_server, url):
+        response = await http.get(candidate)
+        if response.status_code == 200 and isinstance(document := response.json(), dict):
+            documents.append(document)
+    return documents
 
 
 # --- logout ----------------------------------------------------------------------------
@@ -276,20 +386,9 @@ async def logout(url: str) -> bool:
 async def _revoke(url: str, tokens: list[str], client: object) -> bool:
     """Find the server's revocation endpoint (RFC 9728 → RFC 8414) and revoke each token (RFC 7009)."""
     async with httpx2.AsyncClient(timeout=15.0) as http:
-        auth_server: str | None = None
-        for candidate in build_protected_resource_metadata_discovery_urls(None, url):
-            response = await http.get(candidate)
-            if response.status_code == 200:
-                servers = response.json().get("authorization_servers") or []
-                auth_server = str(servers[0]) if servers else None
-                break
-        endpoint: str | None = None
-        for candidate in build_oauth_authorization_server_metadata_discovery_urls(auth_server, url):
-            response = await http.get(candidate)
-            if response.status_code == 200:
-                endpoint = response.json().get("revocation_endpoint")
-                break
-        if not endpoint:
+        endpoints = [d.get("revocation_endpoint") for d in await _auth_server_documents(http, url)]
+        endpoint = next((e for e in endpoints if isinstance(e, str) and e), None)
+        if not endpoint or not _safe_endpoint(endpoint):
             return False
         form = {"client_id": str(getattr(client, "client_id", "") or "")}
         if secret := getattr(client, "client_secret", None):

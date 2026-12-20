@@ -389,6 +389,8 @@ def run_bridge(args: argparse.Namespace) -> int:
             auth = await saved_sign_in(args.upstream_http)
             if auth is not None:
                 log.info("using your saved sign-in for %s", args.upstream_http)
+                if isinstance(chain, LedgerInterceptor):  # entries name the account (ADR-013)
+                    chain.upstream_account = await signed_in_account(args.upstream_http)
             proxy = BridgeProxy(args.upstream_http, chain, headers=headers, auth=auth)
             return await proxy.run(stdin_lines(), write_stdout)
         finally:
@@ -410,6 +412,15 @@ async def saved_sign_in(url: str) -> Any:
         return None
 
 
+async def signed_in_account(url: str) -> dict[str, Any]:
+    """The ledger's ``actor.upstream_account`` for a saved sign-in: who, and who said so."""
+    from ledgerline.auth.identity import UNKNOWN
+    from ledgerline.auth.keychain import saved_account
+
+    account = await anyio.to_thread.run_sync(saved_account, url)
+    return (account or UNKNOWN).record()
+
+
 async def needs_sign_in(http: Any, url: str) -> bool:
     """True if ``url`` refuses a request for want of a sign-in (HTTP 401)."""
     probe = {"jsonrpc": "2.0", "id": 0, "method": "tools/list", "params": {}}
@@ -428,8 +439,11 @@ def run_login(args: argparse.Namespace, out: TextIO | None = None) -> int:
 
     logging.getLogger("mcp.client.auth").setLevel(logging.CRITICAL)  # our own message says what failed
 
-    anyio.run(lambda: login(args.url, open_browser=opener, say=lambda text: print(text, file=sys.stderr)))
-    print(f"Signed in to {args.url}. The bridge will use this sign-in and renew it on its own.", file=out)
+    account = anyio.run(
+        lambda: login(args.url, open_browser=opener, say=lambda text: print(text, file=sys.stderr))
+    )
+    print(f"Signed in to {args.url} as {describe_account(account)}.", file=out)
+    print("The bridge will use this sign-in and renew it on its own.", file=out)
     return 0
 
 
@@ -453,6 +467,7 @@ def run_logout(args: argparse.Namespace, out: TextIO | None = None) -> int:
 
 def run_connections(out: TextIO | None = None) -> int:
     out = out or sys.stdout
+    from ledgerline.auth.identity import UNKNOWN, Account
     from ledgerline.auth.keychain import connections
 
     servers = connections()
@@ -460,9 +475,18 @@ def run_connections(out: TextIO | None = None) -> int:
         print("Not signed in to any remote server. Sign in with `ledgerline login URL`.", file=out)
         return 0
     for url, info in sorted(servers.items()):
-        account = info.get("account") or "account not known"
-        print(f"{url}  signed in {info.get('signed_in_at', '?')}  ({account})", file=out)
+        account = Account.from_saved(info) if isinstance(info, dict) else UNKNOWN
+        when = info.get("signed_in_at", "?") if isinstance(info, dict) else "?"
+        print(f"{url}  signed in {when}  as {describe_account(account)}", file=out)
     return 0
+
+
+def describe_account(account: Any) -> str:
+    """``alice@example.com (from the ID token)``, or a plain note that the server didn't say."""
+    where = {"id_token": "the ID token", "userinfo": "the server's userinfo"}
+    if account.name is None:
+        return "an account the server didn't name"
+    return f"{account.name} (from {where.get(account.source, account.source)})"
 
 
 def run_proxy_http(args: argparse.Namespace) -> int:

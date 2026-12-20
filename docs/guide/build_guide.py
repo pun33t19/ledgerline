@@ -892,6 +892,10 @@ FILES: dict[str, tuple[str, str]] = {
         "5",
         "Decision: policy errors deny, a bad rulebook stops startup, needs-approval is deny until Phase 6.",
     ),
+    "docs/adr/ADR-013-upstream-account.md": (
+        "5b",
+        "Decision: name the remote account from the ID token, then userinfo, else unknown; never the token.",
+    ),
     "docs/assets/lab-ledger.png": ("4", "README screenshot: the Ledger tab catching a rewritten entry."),
     "docs/journal/phase4.md": ("4", "Phase 4 reading, how to run the ledger, findings."),
     "docs/journal/phase5.md": ("5", "Phase 5 reading, how to write and test a rulebook, findings."),
@@ -901,7 +905,7 @@ FILES: dict[str, tuple[str, str]] = {
     ),
     "schema/event.schema.json": (
         "4",
-        "The public ledger entry format v0.1 (generated: `make event-schema`).",
+        "The public ledger entry format, now v0.3 (generated: `make event-schema`).",
     ),
     "spec/vectors/chain-001.json": (
         "4",
@@ -929,7 +933,7 @@ FILES: dict[str, tuple[str, str]] = {
         "4",
         "Tables, append-only trigger, `ledgerline_app` role and grants.",
     ),
-    "src/ledgerline/ledger/schema.py": ("4", "The entry model v0.1 (Pydantic) and its JSON Schema."),
+    "src/ledgerline/ledger/schema.py": ("4", "The entry model, now v0.3 (Pydantic), and its JSON Schema."),
     "src/ledgerline/ledger/store.py": ("4", "`PostgresStore` (advisory lock, LAG check) and `MemoryStore`."),
     "src/ledgerline/ledger/verify.py": (
         "4",
@@ -1212,6 +1216,10 @@ FILES: dict[str, tuple[str, str]] = {
         "5b",
         "Signing in to remote MCP servers: an explicit step, tokens in the keychain.",
     ),
+    "src/ledgerline/auth/identity.py": (
+        "5b",
+        "Which account a sign-in is: checks an ID token's claims, picks a readable name (ADR-013).",
+    ),
     "src/ledgerline/auth/keychain.py": (
         "5b",
         "Saved sign-ins: tokens in the OS keychain, the list of signed-in servers (no secrets) beside it.",
@@ -1243,6 +1251,10 @@ FILES: dict[str, tuple[str, str]] = {
         "API security (token, Host, Origin, headers), runs, WebSocket stream, UI serving.",
     ),
     "tests/auth/__init__.py": ("5b", "Marks tests/auth as a package."),
+    "tests/auth/test_identity.py": (
+        "5b",
+        "ID tokens meant for us or not, the name picked from claims, where a token may be sent.",
+    ),
     "tests/auth/test_sign_in.py": (
         "5b",
         "Sign-in end to end: login, renewal across launches, logout, no token in logs or the ledger.",

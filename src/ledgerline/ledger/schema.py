@@ -1,7 +1,9 @@
-"""The ledger entry, version 0.2: the public format (``schema/event.schema.json`` is generated from it).
+"""The ledger entry, version 0.3: the public format (``schema/event.schema.json`` is generated from it).
 
-0.2 (Phase 5) adds ``decision.policy``: what the rulebook said and why. Entries
-written as 0.1 are still read, and their hashes still verify.
+0.2 (Phase 5) adds ``decision.policy``: what the rulebook said and why.
+0.3 (Phase 5b) adds ``actor.upstream_account``: which account at a remote
+server a bridged call used (ADR-013). Entries written as 0.1 and 0.2 are still
+read, and their hashes still verify.
 
 Every entry has every field, with ``null`` where a value doesn't apply yet, so
 the bytes that get hashed never depend on which fields a writer chose to omit.
@@ -22,7 +24,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-SCHEMA_VERSION = "0.2"
+SCHEMA_VERSION = "0.3"
 HEX64 = r"^[0-9a-f]{64}$"
 
 
@@ -30,11 +32,26 @@ class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class UpstreamAccount(_Strict):
+    account: str | None = Field(
+        description="The account at the remote server (an email, user name or id); null if it never said. "
+        "Never a token."
+    )
+    source: Literal["id_token", "userinfo", "none"] = Field(
+        description="Who said so: the sign-in's ID token, the userinfo endpoint, or nobody (ADR-013)."
+    )
+
+
 class Actor(_Strict):
     user: str | None = Field(description="The person the agent acts for, if known.")
     agent: str | None = Field(description="The MCP client, e.g. 'claude-code 2.1.0', from its clientInfo.")
     on_behalf_of_chain: list[str] = Field(
         description="Who delegated to whom, outermost first (user, then agent). Phase 10 extends it."
+    )
+    upstream_account: UpstreamAccount | None = Field(
+        default=None,
+        description="Set from 0.3: the remote account a bridged call was signed in as; "
+        "null without a sign-in.",
     )
 
 
@@ -85,7 +102,7 @@ class OutcomeRecord(_Strict):
 
 
 class Entry(_Strict):
-    schema_version: Literal["0.1", "0.2"]
+    schema_version: Literal["0.1", "0.2", "0.3"]
     seq: int = Field(ge=1, description="Position in the run's chain, from 1, with no gaps.")
     ts: str = Field(description="When it was written, RFC 3339 UTC with milliseconds.")
     run_id: str = Field(description="The chain this entry belongs to (one proxy session).")

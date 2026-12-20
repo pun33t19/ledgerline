@@ -8,12 +8,20 @@ approved at once, as ``account``, as if they had signed in and clicked Allow.
 
 Tokens are random strings kept in memory and bound to the resource the client
 asked for (RFC 8707), so a token issued for one server is refused by another.
+
+How the client may learn the account (``identity``, ADR-013): ``id-token``
+offers the ``openid`` scope and adds an unsigned ID token to the token response
+when it is asked for; ``userinfo`` serves an OpenID userinfo endpoint (routes in
+``demo/servers/protected.py``); ``none`` tells the client nothing.
 """
 
 from __future__ import annotations
 
+import base64
+import json
 import secrets
 import time
+from typing import Literal
 
 from mcp.server.auth.provider import (
     AccessToken,
@@ -27,13 +35,35 @@ from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 
 CODE_TTL_SECONDS = 300
 
+Identity = Literal["id-token", "userinfo", "none"]
+IDENTITIES: tuple[Identity, ...] = ("id-token", "userinfo", "none")
+
+
+class TokenWithIdentity(OAuthToken):
+    """A token response that also carries an OpenID Connect ID token."""
+
+    id_token: str | None = None
+
+
+def unsigned_jwt(claims: dict[str, object]) -> str:
+    """header.payload. with ``alg: none``: the demo has no keys; Ledgerline doesn't check signatures here."""
+
+    def part(value: dict[str, object]) -> str:
+        return base64.urlsafe_b64encode(json.dumps(value).encode()).rstrip(b"=").decode()
+
+    return f"{part({'alg': 'none', 'typ': 'JWT'})}.{part(claims)}."
+
 
 class FakeAuthorizationServer:
     """An in-memory ``OAuthAuthorizationServerProvider`` that approves every request as one account."""
 
-    def __init__(self, *, account: str = "demo-user", token_ttl: int = 3600) -> None:
+    def __init__(
+        self, *, account: str = "demo-user", token_ttl: int = 3600, identity: Identity = "id-token"
+    ) -> None:
         self.account = account
         self.token_ttl = token_ttl
+        self.identity = identity
+        self.issuer: str | None = None  # set by the server that hosts this (its own base URL)
         self.clients: dict[str, OAuthClientInformationFull] = {}
         self.codes: dict[str, AuthorizationCode] = {}
         self.access_tokens: dict[str, AccessToken] = {}
@@ -129,6 +159,13 @@ class FakeAuthorizationServer:
     ) -> OAuthToken:
         raise NotImplementedError("the demo server doesn't accept enterprise identity assertions")
 
+    def claims(self, subject: str | None) -> dict[str, object]:
+        """What the ID token and userinfo say about an account."""
+        claims: dict[str, object] = {"sub": subject, "preferred_username": subject}
+        if subject and "@" in subject:
+            claims |= {"email": subject, "email_verified": True}
+        return claims
+
     def _issue(
         self, client_id: str, scopes: list[str], resource: str | None, subject: str | None
     ) -> OAuthToken:
@@ -144,9 +181,17 @@ class FakeAuthorizationServer:
         self.refresh_tokens[refresh] = RefreshToken(
             token=refresh, client_id=client_id, scopes=scopes, resource=resource, subject=subject
         )
-        return OAuthToken(
+        id_token = None
+        if self.identity == "id-token" and "openid" in scopes and self.issuer:
+            now = int(time.time())
+            id_token = unsigned_jwt(
+                {"iss": self.issuer, "aud": client_id, "iat": now, "exp": now + self.token_ttl}
+                | self.claims(subject)
+            )
+        return TokenWithIdentity(
             access_token=access,
             expires_in=self.token_ttl,
             scope=" ".join(scopes) or None,
             refresh_token=refresh,
+            id_token=id_token,
         )

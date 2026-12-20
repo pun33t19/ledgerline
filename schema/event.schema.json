@@ -23,6 +23,18 @@
           "title": "On Behalf Of Chain",
           "type": "array"
         },
+        "upstream_account": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UpstreamAccount"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Set from 0.3: the remote account a bridged call was signed in as; null without a sign-in."
+        },
         "user": {
           "anyOf": [
             {
@@ -282,6 +294,39 @@
       ],
       "title": "TaintRecord",
       "type": "object"
+    },
+    "UpstreamAccount": {
+      "additionalProperties": false,
+      "properties": {
+        "account": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The account at the remote server (an email, user name or id); null if it never said. Never a token.",
+          "title": "Account"
+        },
+        "source": {
+          "description": "Who said so: the sign-in's ID token, the userinfo endpoint, or nobody (ADR-013).",
+          "enum": [
+            "id_token",
+            "userinfo",
+            "none"
+          ],
+          "title": "Source",
+          "type": "string"
+        }
+      },
+      "required": [
+        "account",
+        "source"
+      ],
+      "title": "UpstreamAccount",
+      "type": "object"
     }
   },
   "$id": "https://github.com/pun33t19/ledgerline/schema/event.schema.json",
@@ -362,7 +407,8 @@
     "schema_version": {
       "enum": [
         "0.1",
-        "0.2"
+        "0.2",
+        "0.3"
       ],
       "title": "Schema Version",
       "type": "string"
@@ -455,6 +501,6 @@
     "prev_hash",
     "entry_hash"
   ],
-  "title": "Ledgerline ledger entry v0.2",
+  "title": "Ledgerline ledger entry v0.3",
   "type": "object"
 }

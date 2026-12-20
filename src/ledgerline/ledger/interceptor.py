@@ -51,6 +51,7 @@ class LedgerInterceptor(Interceptor):
         tool_hash: Callable[[str], str | None] = lambda _name: None,
         keep_args: bool = False,
         on_entry: Callable[[JSON], None] = lambda _entry: None,
+        upstream_account: JSON | None = None,
     ) -> None:
         self.inner = inner
         self.store = store
@@ -63,6 +64,8 @@ class LedgerInterceptor(Interceptor):
         self.keep_args = keep_args
         self.on_entry = on_entry
         self.agent: str | None = None  # learned from the client's clientInfo
+        # The remote account a bridged session is signed in as (ADR-013); None without a sign-in.
+        self.upstream_account = upstream_account
         # Set once the policy step says a result tainted the session: which tool, and the
         # outcome entry that recorded that result. Stamped on every later entry.
         self.taint: JSON | None = None
@@ -78,7 +81,12 @@ class LedgerInterceptor(Interceptor):
             "run_id": self.run_id,
             "tenant": self.tenant,
             "kind": kind,
-            "actor": {"user": self.user, "agent": self.agent, "on_behalf_of_chain": chain},
+            "actor": {
+                "user": self.user,
+                "agent": self.agent,
+                "on_behalf_of_chain": chain,
+                "upstream_account": dict(self.upstream_account) if self.upstream_account else None,
+            },
             "protocol": "mcp",
             "method": "tools/call",
             "server": self.server,

@@ -78,6 +78,7 @@ async def test_allowed_call_is_written_before_forwarding_then_its_outcome() -> N
         "user": "alice",
         "agent": "test-host 1.0",
         "on_behalf_of_chain": ["alice", "test-host 1.0"],
+        "upstream_account": None,  # always present from 0.3; set only behind a signed-in bridge
     }
     assert request["tool_def_sha256"] == "a" * 64
     assert request["args_digest"] == KEY.digest({"q": "x"})

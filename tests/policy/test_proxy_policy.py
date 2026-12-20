@@ -14,7 +14,7 @@ from ledgerline.demo.client import Options, run
 from ledgerline.jsonrpc import encode, parse
 from ledgerline.ledger.digest import Digester
 from ledgerline.ledger.interceptor import LedgerInterceptor
-from ledgerline.ledger.schema import Entry
+from ledgerline.ledger.schema import SCHEMA_VERSION, Entry
 from ledgerline.ledger.store import MemoryStore
 from ledgerline.policy.bundle import init_folder, load_bundle
 from ledgerline.policy.engine import PolicyEngine
@@ -58,7 +58,7 @@ async def test_the_ledger_records_the_policy_decision(policy_dir: Path) -> None:
 
     for entry in (allowed, blocked):
         Entry.model_validate(entry)
-        assert entry["schema_version"] == "0.2"
+        assert entry["schema_version"] == SCHEMA_VERSION
         policy = entry["decision"]["policy"]
         assert policy["bundle_sha256"] == load_bundle(policy_dir).sha256
         assert policy["engine"] == "cedar"

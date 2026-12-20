@@ -3,6 +3,7 @@
 Every test swaps in an in-memory keychain, so nothing here touches the real one.
 """
 
+import io
 import json
 import logging
 from collections.abc import AsyncIterator, Iterator
@@ -18,10 +19,12 @@ import keyring.errors
 import pytest
 
 from ledgerline import cli
-from ledgerline.auth.keychain import KeychainError, SavedSignIn, connections, connections_file
+from ledgerline.auth.identity import UNKNOWN, Account
+from ledgerline.auth.keychain import KeychainError, SavedSignIn, connections, connections_file, saved_account
 from ledgerline.auth.oauth import LoginError, bridge_auth, login, logout, wait_for_callback
 from ledgerline.ledger.digest import Digester
 from ledgerline.ledger.interceptor import LedgerInterceptor
+from ledgerline.ledger.schema import SCHEMA_VERSION, Entry
 from ledgerline.ledger.store import MemoryStore
 from ledgerline.proxy.bridge import BridgeProxy
 from ledgerline.proxy.interceptor import Chain, Interceptor
@@ -72,8 +75,8 @@ def scripted_browser(link: str) -> bool:
     return True
 
 
-async def sign_in(url: str) -> None:
-    await login(url, open_browser=scripted_browser, say=lambda _text: None)
+async def sign_in(url: str) -> Account:
+    return await login(url, open_browser=scripted_browser, say=lambda _text: None)
 
 
 def tool_call(msg_id: int, tool: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -198,6 +201,70 @@ async def test_the_token_never_reaches_the_logs_or_the_ledger(
     assert len(entries) == 2
     assert token not in json.dumps(entries)
     assert token not in caplog.text
+
+
+# --- which account (slice 4, ADR-013) ------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("identity", "account", "expected"),
+    [
+        ("id-token", "alice@example.com", Account("alice@example.com", "id_token")),
+        ("userinfo", "bob", Account("bob", "userinfo")),
+        ("none", "carol", UNKNOWN),
+    ],
+)
+async def test_login_learns_which_account_and_says_who_told_it(
+    keychain: MemoryKeyring, http_server: Spawn, identity: str, account: str, expected: Account
+) -> None:
+    url = http_server("demo-protected", "--account", account, "--identity", identity)
+
+    assert await sign_in(url) == expected
+    assert saved_account(url) == expected
+    (answer,) = await through_bridge(url, tool_call(1, "whoami"))
+    assert text(answer) == f"Signed in as {account}."  # the sign-in works the same in every mode
+
+
+async def test_the_connections_list_shows_the_account(keychain: MemoryKeyring, http_server: Spawn) -> None:
+    named = http_server("demo-protected", "--account", "alice@example.com")
+    unnamed = http_server("demo-protected", "--identity", "none")
+    await sign_in(named)
+    await sign_in(unnamed)
+
+    out = io.StringIO()
+    assert cli.run_connections(out) == 0
+
+    lines = dict(line.split("  ", 1) for line in out.getvalue().splitlines())
+    assert lines[named].endswith("as alice@example.com (from the ID token)")
+    assert lines[unnamed].endswith("as an account the server didn't name")
+    assert set(connections()[named]) == {"signed_in_at", "account", "account_source"}  # nothing secret
+
+
+async def test_ledger_entries_name_the_upstream_account_never_the_token(
+    keychain: MemoryKeyring, http_server: Spawn
+) -> None:
+    url = http_server("demo-protected", "--account", "alice@example.com")
+    await sign_in(url)
+    store = MemoryStore()
+    ledger = LedgerInterceptor(
+        Chain([]),
+        store,
+        run_id="r",
+        server=url,
+        digester=Digester(b"k" * 32),
+        user="t",
+        upstream_account=await cli.signed_in_account(url),
+    )
+
+    await through_bridge(url, tool_call(1, "whoami"), chain=ledger)
+
+    entries = await store.entries("r")
+    assert [e["kind"] for e in entries] == ["request", "outcome"]
+    for entry in entries:
+        Entry.model_validate(entry)
+        assert entry["schema_version"] == SCHEMA_VERSION
+        assert entry["actor"]["upstream_account"] == {"account": "alice@example.com", "source": "id_token"}
+    assert await saved_access_token(url) not in json.dumps(entries)
 
 
 # --- the sign-in step's own edges -------------------------------------------------------
