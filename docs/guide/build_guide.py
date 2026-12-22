@@ -900,6 +900,14 @@ FILES: dict[str, tuple[str, str]] = {
         "5b",
         "Decision: name the remote account from the ID token, then userinfo, else unknown; never the token.",
     ),
+    "docs/adr/ADR-014-tool-definition-approval.md": (
+        "6",
+        "Decision: every new or changed tool waits, hidden, for a person's approval; --tofu goes.",
+    ),
+    "docs/adr/ADR-015-approvals-ask-then-retry.md": (
+        "6",
+        "Decision: approvals never hold the call: ask, then retry; requests in Postgres, no Temporal.",
+    ),
     "docs/assets/lab-ledger.png": ("4", "README screenshot: the Ledger tab catching a rewritten entry."),
     "docs/journal/phase4.md": ("4", "Phase 4 reading, how to run the ledger, findings."),
     "docs/journal/phase5.md": ("5", "Phase 5 reading, how to write and test a rulebook, findings."),

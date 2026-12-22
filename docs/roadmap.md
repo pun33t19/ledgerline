@@ -30,7 +30,7 @@ The honest novelty is *not* "a signed agent log" or "an MCP firewall with receip
 | Ledger store | Postgres 16 via `psycopg` 3 (async) + plain-SQL migrations applied by a small runner |
 | Property / integration tests | `hypothesis`, `testcontainers` |
 | Policy | `cedarpy` (Cedar); YAML policy test cases |
-| Approvals | Temporal Python SDK (`temporalio`), with its time-skipping test environment |
+| Approvals | Postgres `approvals` table next to the ledger; MCP 2026-07-28 `input_required` + URL elicitation for the reply (ADR-015) |
 | Telemetry | `opentelemetry-sdk` (+ `InMemorySpanExporter` in tests) |
 | UI (ADR-005) | **React 19 + TypeScript** (strict), Vite, Tailwind CSS + Radix (shadcn/ui pattern), React Flow (`@xyflow/react`) for flows and graphs, Motion, Recharts, TanStack Query, Monaco, React Router; Biome lint; Vitest + Testing Library; Playwright e2e. Node 24 + npm |
 | UI API | FastAPI (REST + WebSocket event streams) in `src/ledgerline/api/`; TS types generated with `openapi-typescript` (CI fails on drift); `ledgerline ui` serves API + built UI on 127.0.0.1 with a startup token and `Origin`/`Host` checks |
@@ -86,7 +86,7 @@ ledgerline/
 
 - Ends with: `make ci` green (ruff, mypy strict, pytest) plus `make fixtures-check` and `make vuln` in CI; from Phase 3 also `make web-ci` (Biome, `tsc`, Vitest, build, type-drift check) and Playwright; an ADR for any real trade-off; `demos/phaseN.sh`; `docs/journal/phaseN.md` with UI screenshots; a `CHANGELOG.md` entry; the beginner's guide PDF extended (`make guide`); bump `__version__` and tag the next patch version (Phase 3 → v0.0.4, …).
 - **UI slice rule:** from Phase 3, every phase ships the UI for what it builds (feature IDs `UI-xx` from `docs/research/ui-research.md`), designed with the `frontend-design` skill, with a Playwright test for its main flow. Polish and the app shell land in Phase 8.
-- Testing pyramid: parametrized unit tests → `hypothesis` property/fuzz tests on every parser and on ledger/crypto invariants → `testcontainers` integration (Postgres, Temporal) → end-to-end demo scripts → benchmarks and load tests.
+- Testing pyramid: parametrized unit tests → `hypothesis` property/fuzz tests on every parser and on ledger/crypto invariants → `testcontainers` integration (Postgres) → end-to-end demo scripts → benchmarks and load tests.
 - Commits: Conventional Commits, authored by the maintainer only.
 
 ---
@@ -109,7 +109,7 @@ Demo servers `demo-weather`, `demo-poisoned`, `demo-rugpull`, `demo-client` (`--
 
 ## Phase 3 — Attack Simulation Lab v1 ✅ (v0.0.4)
 
-**Built as planned, with these deliberate changes:** the 3-node flow strip is a small custom SVG (React Flow is kept for the Phase 10 delegation graph); tool approval from the UI (UI-07's approve button) and the full pinned-server registry (UI-25) move to Phase 8, because Lab runs use throwaway pins; Monaco arrives with the Phase 5 policy studio; the HTTP header-mismatch scenario was dropped because the SDK server already rejects those, so the duplicate-key parser attack demonstrates protocol hardening instead. Details: `CHANGELOG.md`, `docs/journal/phase3.md`.
+**Built as planned, with these deliberate changes:** the 3-node flow strip is a small custom SVG (React Flow is kept for the Phase 10 delegation graph); tool approval from the UI (UI-07's approve button) and the full pinned-server registry (UI-25) move to Phase 8, because Lab runs use throwaway pins (UI-07's approve button has since moved to Phase 6, ADR-014); Monaco arrives with the Phase 5 policy studio; the HTTP header-mismatch scenario was dropped because the SDK server already rejects those, so the duplicate-key parser attack demonstrates protocol hardening instead. Details: `CHANGELOG.md`, `docs/journal/phase3.md`.
 
 ### Original plan
 
@@ -247,25 +247,27 @@ Added 2026-11-14 (ADR-010). Hosted MCP servers (Linear, GitLab, GitHub, Notion) 
 
 ## Phase 6 — Durable human approval (Weeks 13–14)
 
-**Read:** Temporal Python HITL tutorial and "HITL for MCP tools"; Temporal docs on signals, timers, determinism, idempotency; MCP Multi Round-Trip Requests; evidence-first approval card pattern.
+**Redesigned 2026-12-21 (ADR-014, ADR-015):** a call that needs approval is never held. It is answered at once with "ask a person, then try again", the request is kept in Postgres, and an identical retry runs once after a person approves. New and changed tool definitions go through the same inbox. Temporal is out of this phase: holding calls ran into host timeouts (often 60 s), the one-at-a-time stdio relay, and an extra server to run.
+
+**Read:** MCP 2026-07-28 multi round-trip requests (`input_required`, `requestState`) and URL-mode elicitation, and the MCP SDK's `InputRequiredResult` / `request_state.py`; Postgres `UPDATE … RETURNING` for check-and-use in one statement; evidence-first approval card pattern; ADR-014, ADR-015.
 
 **Changes:**
 
 | | Path | Description |
 |---|---|---|
-| ➕ | `src/ledgerline/approval/workflow.py` | `ApprovalWorkflow`: `workflow.wait_condition` on a `decision` signal with `approval_timeout`; timeout = deny |
-| ➕ | `src/ledgerline/approval/activities.py` | Write approval ledger entry; notify proxy |
-| ➕ | `src/ledgerline/approval/worker.py` + `ledgerline worker` | Runs the Temporal worker |
-| ➕ | `src/ledgerline/approval/interceptor.py` | On `needs_approval`: start workflow, hold the request (each client request in its own task, fixing the Phase 2 stdio queueing limitation), then forward or return `isError` citing ledger seq |
-| ➕ | idempotency key per call | At-most-once forwarding |
-| ➕ | `ledgerline approvals list / approve / deny --reason` | CLI alongside the UI |
-| ✏️ | schema | `approval{by, decision, at, reason, workflow_id, decision_entry_hash}` |
-| ✏️ | compose | Temporal dev server + UI |
-| ➕ | **UI slice** | **Approval inbox with evidence-first cards**: action → evidence (failed or missing checks as ✗ rows) → agent verdict collapsed → approve/deny; full arguments; tainting content; matched rule; timeout countdown; keyboard shortcuts (UI-26); approval history linked to ledger entries (UI-27); Lab scenarios can pause for *your* approval |
+| ➕ | `src/ledgerline/approval/store.py` + migration | `approvals` table next to the ledger: call and tool requests, evidence, status, `expires_at`, decided by/at, reason, used; in-memory store for the Lab. Proxies may only insert requests and mark them used |
+| ➕ | `src/ledgerline/approval/interceptor.py` | On `needs_approval`: record or reuse the request for that exact call (tool, argument HMAC, run); reply `input_required` with a URL elicitation (2026-07-28 clients that support it) or a tool error naming the request; an approved, unexpired, unused identical retry is forwarded once |
+| ✏️ | `src/ledgerline/pin/interceptor.py` | New or changed definitions become tool requests: hidden and refused until approved, blocked for good if rejected; pins read from the lock file and the store; `--tofu` removed (ADR-014) |
+| ➕ | `ledgerline approvals list / show / approve / deny --reason` | Decide from the terminal; decisions are appended to the run's ledger chain |
+| ✏️ | schema 0.4 | `approval{id, kind, decision, by, at, reason, decision_entry_hash}` on the request, decision and forwarded-call entries |
+| ✏️ | `cli.py` | `--approval-timeout` (silence = deny when it passes) |
+| ➕ | **UI slice** | **Approval inbox with evidence-first cards** (UI-26): action → evidence (failed or missing checks as ✗ rows) → agent verdict collapsed → approve/deny; full arguments; tainting content; matched rule; time left; keyboard shortcuts. **Tool diff and approve/reject** (UI-07, moved from Phase 8). Approval history linked to ledger entries (UI-27). Lab scenarios can pause for *your* approval |
 
-**What's new:** risky calls pause for a human decision that survives crashes; silence = deny; reviewers see evidence before verdicts; every decision is in the ledger, linked to the policy decision it answered.
-**Test:** `temporalio.testing.WorkflowEnvironment` time-skipping: approve, deny, timeout→deny; chaos: kill worker mid-wait, restart, approve → demo server counter shows exactly 1 execution; proxy restart recovers pending approvals; Playwright: approve/deny from the inbox.
-**Exit:** chaos demo + inbox walkthrough. Tag v0.0.8.
+**Slices:** (1) design and docs ✅; (2) store, migration and `approvals` CLI; (3) approval interceptor with the tool-error reply, ledger 0.4; (4) the `input_required` reply with URL elicitation, own `requestState` stripped before the server; (5) tool-definition approval, `--tofu` removed; (6) inbox UI, tool diff, the Lab pausing for you, Playwright; (7) close: demo, journal, CHANGELOG, guide, v0.0.8.
+
+**What's new:** risky calls and new tools wait for a person without holding anything open; silence = deny; reviewers see evidence before verdicts; every request and decision is in the ledger, linked to the policy decision it answered.
+**Test:** approve, deny and expiry → deny; two concurrent retries of an approved call → the demo server counts exactly 1 execution; a proxy restart keeps pending requests (a retry in the new run is a new request); a 2026-07-28 client with URL elicitation gets `input_required` and the server never sees the proxy's `requestState`; a legacy client gets the tool error; an approval doesn't clear taint; a new tool stays hidden until approved, then appears in the same session; a rejected hash stays blocked; Playwright: approve and deny from the inbox.
+**Exit:** demo of a hijacked call waiting for approval, approved from the inbox, run once; inbox walkthrough. Tag v0.0.8.
 
 ---
 
@@ -373,7 +375,7 @@ Replaces the old "auditor console" phase: the views exist by now, so this phase 
 
 ## Verification (end-to-end, from Phase 8 onward)
 
-1. `docker compose -f deploy/docker-compose.yml up -d` (Postgres, Temporal, Collector/Jaeger, `tlogd`, witness).
+1. `docker compose -f deploy/docker-compose.yml up -d` (Postgres, Collector/Jaeger, `tlogd`, witness).
 2. `make ci` (ruff, mypy strict, pytest incl. hypothesis + testcontainers).
 3. `demos/supabase.sh` (and the same scenario in the Lab): allowed ticket read → taint → hijacked query → `needs_approval` → deny in the approval inbox → agent gets `isError`.
 4. `ledgerline verify --run <id>` passes; `export` + `verify --offline` passes; superuser UPDATE → verify fails at that seq.

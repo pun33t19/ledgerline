@@ -49,7 +49,7 @@ ID, feature, and the phase that ships it (phase numbers follow the updated roadm
 | UI-04 | **Timeline + inspector** (two-panel): step, pause, replay; raw JSON, decision, reason, matched control | 3 |
 | UI-05 | **Defence toggles**: switch individual controls (pinning, per-call verification, strict parsing, header checks) and re-run to see which control stops what | 3 |
 | UI-06 | **Model's-eye vs user's-eye** view of tool descriptions | 3 |
-| UI-07 | **Tool diff viewer**: pinned vs current definition, highlighted additions such as `<IMPORTANT>` blocks; approve or reject (UI version of `ledgerline pin`) | 3 |
+| UI-07 | **Tool diff viewer**: pinned vs current definition, highlighted additions such as `<IMPORTANT>` blocks; approve or reject (UI version of `ledgerline pin`) | 3 (view) → 6 (approve, ADR-014) |
 | UI-08 | **Coverage heatmap**: scenarios × controls, and OWASP MCP / ASI / ATLAS coverage, from the latest runs | 3 (grows every phase) |
 | UI-09 | **Attack kill-chain strip**: recon → poison → trigger → exfiltrate, with where Ledgerline intervened | 3 |
 | UI-10 | **Scenario builder**: compose a custom attack (server behaviour, description template, trigger after N calls, payload) and save it as a regression case | 5 |

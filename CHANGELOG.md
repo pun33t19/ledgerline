@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Changed (plan)
+- **Phase 6 redesigned** (ADR-014, ADR-015). A call that needs a person's approval is no longer held open until someone decides: it is answered at once with "ask a person, then try again" (an `input_required` link for MCP 2026-07-28 hosts that support URL elicitation, a tool error otherwise), the request is kept in Postgres, and an identical retry runs once after approval. Silence still means no: requests expire. The session stays tainted after an approved call. Temporal is dropped from Phase 6, because hosts time out long before a person decides and it would be one more server to run.
+- **Every new or changed tool needs a person's approval** (ADR-014): it stays hidden and refused until approved in the terminal, the CLI or the Lab; a rejected definition stays blocked. `--tofu` will be removed. The tool diff's approve button (UI-07) moves from Phase 8 to Phase 6.
+
 ## [v0.0.7] - 2026-12-20 — Phase 5b: remote servers, HTTP bridge and sign-in
 
 ### Added

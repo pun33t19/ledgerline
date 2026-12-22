@@ -17,7 +17,7 @@ Python now has what the plan needs:
 | MCP client/server, 2026-07-28 incl. `server/discover`, stdio + Streamable HTTP | Official `mcp` SDK 2.2.0 (verified in Phase 1) |
 | Policy engine (Cedar) | `cedarpy` (Rust Cedar bindings) |
 | Postgres ledger | `psycopg` 3 (async) |
-| Durable approvals | Temporal Python SDK |
+| Durable approvals | Temporal Python SDK (superseded by ADR-015: Postgres, no held calls) |
 | OpenTelemetry | `opentelemetry-sdk` |
 | Ed25519, hashing | `cryptography`, `hashlib` |
 | RFC 8785 canonical JSON | `rfc8785` package |
