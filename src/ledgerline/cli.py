@@ -8,6 +8,7 @@
     ledgerline ui [--port PORT] [--no-browser]                    open the Attack Simulation Lab
     ledgerline verify --run RUN | --file ENTRIES.json             check a ledger chain
     ledgerline ledger migrate | runs | export --run RUN            manage the ledger database
+    ledgerline approvals list | show ID | approve ID | deny ID     decide requests for a person's approval
     ledgerline policy init | check | test [DIR]                   create, check or test a policy folder
     ledgerline login URL | logout URL | connections               sign in to remote servers
 
@@ -36,6 +37,13 @@ from mcp.client.stdio import stdio_client
 from mcp.client.streamable_http import streamable_http_client
 
 from ledgerline import __version__
+from ledgerline.approval.store import (
+    Approval,
+    ApprovalError,
+    ApprovalStore,
+    Decision,
+    PostgresApprovals,
+)
 from ledgerline.ledger.digest import DEFAULT_KEY_FILE, Digester
 from ledgerline.ledger.interceptor import LedgerInterceptor
 from ledgerline.ledger.store import PostgresStore
@@ -59,6 +67,7 @@ from ledgerline.proxy.interceptor import Chain, Interceptor
 log = logging.getLogger("ledgerline")
 
 DATABASE_ENV = "LEDGERLINE_DATABASE_URL"
+REVIEWER_DATABASE_ENV = "LEDGERLINE_REVIEWER_DATABASE_URL"
 
 
 def new_run_id() -> str:
@@ -220,12 +229,39 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="VAR",
         help="let the ledgerline_app role log in with the password in this environment variable",
     )
+    migrate.add_argument(
+        "--reviewer-password-env",
+        metavar="VAR",
+        help="let the ledgerline_reviewer role (decides approvals) log in with the password in this variable",
+    )
     actions.add_parser("runs", help="list recorded runs")
     export = actions.add_parser("export", help="print a run's entries as JSON")
     export.add_argument("--run", required=True)
     for p in (migrate, *actions.choices.values()):
         if not any(a.dest == "ledger" for a in p._actions):
             p.add_argument("--ledger", metavar="URL", default=os.environ.get(DATABASE_ENV))
+
+    approvals = commands.add_parser("approvals", help="list and decide requests for a person's approval")
+    approval_actions = approvals.add_subparsers(dest="action", required=True)
+    listing_approvals = approval_actions.add_parser("list", help="requests waiting for a decision")
+    listing_approvals.add_argument("--all", action="store_true", help="also decided and expired requests")
+    listing_approvals.add_argument("--run", help="only this run")
+    show = approval_actions.add_parser(
+        "show", help="one request in full: what was asked, the evidence, the decision"
+    )
+    show.add_argument("id", metavar="ID")
+    for name, text in (("approve", "let the agent's identical retry run, once"), ("deny", "refuse it")):
+        decide = approval_actions.add_parser(name, help=text)
+        decide.add_argument("id", metavar="ID")
+        decide.add_argument("--reason", help="why (kept with the decision)")
+    for p in approval_actions.choices.values():
+        p.add_argument(
+            "--ledger",
+            metavar="URL",
+            default=os.environ.get(REVIEWER_DATABASE_ENV) or os.environ.get(DATABASE_ENV),
+            help=f"the ledger database; deciding needs the reviewer role (default: ${REVIEWER_DATABASE_ENV},"
+            f" then ${DATABASE_ENV})",
+        )
 
     policy = commands.add_parser("policy", help="create or check a policy folder (the rulebook)")
     policy_actions = policy.add_subparsers(dest="action", required=True)
@@ -633,12 +669,16 @@ def run_ledger(args: argparse.Namespace, out: TextIO = sys.stdout) -> int:
     if args.action == "migrate":
         from ledgerline.ledger.migrate import migrate
 
-        password = None
-        if args.app_password_env:
-            password = os.environ.get(args.app_password_env)
-            if not password:
-                raise ValueError(f"${args.app_password_env} is empty")
-        applied = anyio.run(lambda: migrate(url, app_password=password))
+        def password(var: str | None) -> str | None:
+            if not var:
+                return None
+            value = os.environ.get(var)
+            if not value:
+                raise ValueError(f"${var} is empty")
+            return value
+
+        app, reviewer = password(args.app_password_env), password(args.reviewer_password_env)
+        applied = anyio.run(lambda: migrate(url, app_password=app, reviewer_password=reviewer))
         print(f"Applied {', '.join(applied)}." if applied else "The ledger schema is up to date.", file=out)
         return 0
 
@@ -663,6 +703,93 @@ def run_ledger(args: argparse.Namespace, out: TextIO = sys.stdout) -> int:
 
     print(json.dumps(anyio.run(export), indent=2, ensure_ascii=False), file=out)
     return 0
+
+
+def describe_approval(a: Approval, now: datetime) -> str:
+    """One line: id, state, tool, run, and what happens next."""
+    if a.status == "pending" and a.expires_at is not None:
+        minutes = max(0, int((a.expires_at - now).total_seconds() // 60))
+        state = f"pending, expires in {minutes} min"
+    elif a.status == "pending":
+        state = "pending"
+    elif a.status == "approved":
+        state = f"approved by {a.decided_by}" + (", used" if a.used_at else ", not used yet")
+    elif a.status == "denied":
+        state = f"denied by {a.decided_by}"
+    else:
+        state = "expired (counts as denied)"
+    return f"{a.id}  {a.kind:<4}  {a.tool}  run {a.run_id}  {state}"
+
+
+def show_approval(a: Approval, now: datetime, out: TextIO) -> None:
+    def when(t: datetime | None) -> str:
+        return "-" if t is None else f"{t.astimezone():%Y-%m-%d %H:%M:%S}"
+
+    print(describe_approval(a, now), file=out)
+    print(f"  server     {a.server}", file=out)
+    print(f"  requested  {when(a.requested_at)}", file=out)
+    print(f"  expires    {when(a.expires_at)}", file=out)
+    print(f"  key        {a.key}", file=out)
+    if a.decided_at:
+        print(f"  decided    {when(a.decided_at)} by {a.decided_by}", file=out)
+    if a.reason:
+        print(f"  reason     {a.reason}", file=out)
+    if a.used_at:
+        print(f"  used       {when(a.used_at)}", file=out)
+    print("  evidence", file=out)
+    for line in json.dumps(a.evidence, indent=2, ensure_ascii=False).splitlines():
+        print(f"    {line}", file=out)
+
+
+def run_approvals(
+    args: argparse.Namespace, out: TextIO = sys.stdout, store: ApprovalStore | None = None
+) -> int:
+    import getpass
+
+    from psycopg.errors import InsufficientPrivilege
+
+    approvals = store or PostgresApprovals(need_database(args.ledger))
+
+    async def act() -> int:
+        try:
+            if args.action == "list":
+                found = await approvals.find(status=None if args.all else "pending", run_id=args.run)
+                if not found:
+                    print("No requests waiting for a decision." if not args.all else "No requests.", file=out)
+                now = datetime.now(UTC)
+                for a in found:
+                    print(describe_approval(a, now), file=out)
+                return 0
+            if args.action == "show":
+                approval = await approvals.get(args.id)
+                if approval is None:
+                    raise ApprovalError(f"No approval request {args.id}.")
+                show_approval(approval, datetime.now(UTC), out)
+                return 0
+            decision: Decision = "approved" if args.action == "approve" else "denied"
+            try:
+                a = await approvals.decide(
+                    args.id, decision, by=f"cli:{getpass.getuser()}", reason=args.reason
+                )
+            except InsufficientPrivilege:
+                raise ApprovalError(
+                    "This database user can't decide approvals. Connect as ledgerline_reviewer"
+                    f" (--ledger URL or ${REVIEWER_DATABASE_ENV})."
+                ) from None
+            if a.status == "approved":
+                until = f" before {a.expires_at.astimezone():%H:%M}" if a.expires_at else ""
+                print(
+                    f"Approved {a.id} ({a.tool}, run {a.run_id}). The agent's identical call will run once"
+                    f" if it comes{until}.",
+                    file=out,
+                )
+            else:
+                print(f"Denied {a.id} ({a.tool}, run {a.run_id}).", file=out)
+            return 0
+        finally:
+            await approvals.aclose()
+
+    return anyio.run(act)
 
 
 def run_policy_tests(bundle: PolicyBundle, cases_file: Path, out: TextIO) -> int:
@@ -737,6 +864,8 @@ def main(argv: list[str] | None = None) -> int:
             return run_ledger(args)
         if args.command == "policy":
             return run_policy(args)
+        if args.command == "approvals":
+            return run_approvals(args)
         if args.mode == "stdio":
             if args.upstream_http and command:
                 raise ValueError("use either --upstream-http or a server command after --, not both")

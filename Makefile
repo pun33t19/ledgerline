@@ -64,9 +64,10 @@ event-schema: ## Regenerate schema/event.schema.json from the ledger entry model
 
 db-up: ## Start the local Postgres ledger (deploy/docker-compose.yml) and apply migrations
 	docker compose -f deploy/docker-compose.yml up -d --wait
-	LEDGERLINE_APP_PASSWORD=app-dev-password $(UV) run ledgerline ledger migrate \
+	LEDGERLINE_APP_PASSWORD=app-dev-password LEDGERLINE_REVIEWER_PASSWORD=reviewer-dev-password \
+	  $(UV) run ledgerline ledger migrate \
 	  --ledger postgresql://ledgerline:owner-dev-password@127.0.0.1:55432/ledgerline \
-	  --app-password-env LEDGERLINE_APP_PASSWORD
+	  --app-password-env LEDGERLINE_APP_PASSWORD --reviewer-password-env LEDGERLINE_REVIEWER_PASSWORD
 
 db-down: ## Stop the local Postgres ledger (data is kept; add -v by hand to delete it)
 	docker compose -f deploy/docker-compose.yml down

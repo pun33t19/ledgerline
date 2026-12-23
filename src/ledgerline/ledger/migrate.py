@@ -1,7 +1,8 @@
 """A tiny migration runner: applies ``migrations/NNNN_*.sql`` in order, each once.
 
-Run it as the database owner (it creates the ``ledgerline_app`` role and the
-append-only trigger). The proxy then connects as ``ledgerline_app``.
+Run it as the database owner (it creates the ``ledgerline_app`` and
+``ledgerline_reviewer`` roles and the triggers). The proxy then connects as
+``ledgerline_app``; whoever decides approvals connects as ``ledgerline_reviewer``.
 """
 
 from __future__ import annotations
@@ -20,10 +21,13 @@ def migration_files() -> list[tuple[str, str]]:
     return [(f.name.removesuffix(".sql"), f.read_text(encoding="utf-8")) for f in files]
 
 
-async def migrate(url: str, *, app_password: str | None = None) -> list[str]:
+async def migrate(
+    url: str, *, app_password: str | None = None, reviewer_password: str | None = None
+) -> list[str]:
     """Apply pending migrations; return the versions applied.
 
-    With ``app_password``, also lets ``ledgerline_app`` log in with that password.
+    With ``app_password`` / ``reviewer_password``, also lets ``ledgerline_app`` /
+    ``ledgerline_reviewer`` log in with that password.
     """
     import psycopg
     from psycopg import sql
@@ -44,9 +48,12 @@ async def migrate(url: str, *, app_password: str | None = None) -> list[str]:
             await conn.execute(script.encode())  # no parameters: may contain several statements
             await conn.execute("INSERT INTO ledger_schema_migrations (version) VALUES (%s)", (version,))
             applied.append(version)
-        if app_password is not None:
-            await conn.execute(
-                sql.SQL("ALTER ROLE ledgerline_app LOGIN PASSWORD {}").format(sql.Literal(app_password))
-            )
+        for role, password in (("ledgerline_app", app_password), ("ledgerline_reviewer", reviewer_password)):
+            if password is not None:
+                await conn.execute(
+                    sql.SQL("ALTER ROLE {} LOGIN PASSWORD {}").format(
+                        sql.Identifier(role), sql.Literal(password)
+                    )
+                )
         await conn.commit()
     return applied

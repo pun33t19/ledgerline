@@ -946,6 +946,10 @@ FILES: dict[str, tuple[str, str]] = {
         "4",
         "Tables, append-only trigger, `ledgerline_app` role and grants.",
     ),
+    "src/ledgerline/ledger/migrations/0002_approvals.sql": (
+        "6",
+        "The approvals table, `ledgerline_reviewer` role, column grants, the state-change trigger, lazy expiry.",
+    ),
     "src/ledgerline/ledger/schema.py": ("4", "The entry model, now v0.3 (Pydantic), and its JSON Schema."),
     "src/ledgerline/ledger/store.py": ("4", "`PostgresStore` (advisory lock, LAG check) and `MemoryStore`."),
     "src/ledgerline/ledger/verify.py": (
@@ -953,10 +957,6 @@ FILES: dict[str, tuple[str, str]] = {
         "`verify_chain()`: finds the first entry that can't be trusted.",
     ),
     "tests/ledger/__init__.py": ("4", "Marks the ledger tests as a package."),
-    "tests/ledger/conftest.py": (
-        "4",
-        "A throwaway Postgres container (skipped without Docker, except in CI).",
-    ),
     "tests/ledger/test_digest.py": ("4", "Keyed, canonical digests; key file permissions."),
     "tests/ledger/test_hashing.py": (
         "4",
@@ -1149,7 +1149,7 @@ FILES: dict[str, tuple[str, str]] = {
     "tests/__init__.py": ("1", "Package marker so tests can import each other."),
     "tests/conftest.py": (
         "1",
-        "Shared fixtures: asyncio backend, `spawn`, `http_server`, paths, an in-memory `keychain`.",
+        "Shared fixtures: asyncio backend, `spawn`, `http_server`, an in-memory `keychain`, a throwaway Postgres (owner, app and reviewer URLs; skipped without Docker, except in CI).",
     ),
     "tests/memory_keyring.py": (
         "5b",
@@ -1236,6 +1236,14 @@ FILES: dict[str, tuple[str, str]] = {
         "3",
         "LocalGuardMiddleware: Host/Origin checks (DNS rebinding), session token, security headers.",
     ),
+    "src/ledgerline/approval/__init__.py": (
+        "6",
+        "Human approval: requests that wait for a person, no call held open.",
+    ),
+    "src/ledgerline/approval/store.py": (
+        "6",
+        "Approval requests: ask once per call, decide once, use once, silence = deny; Postgres and in-memory.",
+    ),
     "src/ledgerline/auth/__init__.py": (
         "5b",
         "Signing in to remote MCP servers: an explicit step, tokens in the keychain.",
@@ -1281,6 +1289,15 @@ FILES: dict[str, tuple[str, str]] = {
     "tests/api/test_app.py": (
         "3",
         "API security (token, Host, Origin, headers), runs, WebSocket stream, UI serving.",
+    ),
+    "tests/approval/__init__.py": ("6", "Marks tests/approval as a package."),
+    "tests/approval/test_cli.py": (
+        "6",
+        "`ledgerline approvals` list, show, approve, deny; deciding needs the reviewer role.",
+    ),
+    "tests/approval/test_store.py": (
+        "6",
+        "Both stores: reuse, approve-then-use-once, deny, expiry; Postgres roles, trigger, concurrent retries.",
     ),
     "tests/auth/__init__.py": ("5b", "Marks tests/auth as a package."),
     "tests/auth/test_check.py": (
