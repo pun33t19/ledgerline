@@ -1,11 +1,11 @@
 """Unit tests for the pin rules, using a fake upstream server."""
 
 import copy
-from pathlib import Path
 from typing import Any
 
 import pytest
 
+from ledgerline.approval.store import MemoryApprovals
 from ledgerline.jsonrpc import JSON, Message, encode, parse
 from ledgerline.pin.interceptor import PinInterceptor
 from ledgerline.pin.lockfile import Lockfile, PinnedTool
@@ -87,20 +87,92 @@ async def test_changed_tool_is_hidden_from_listing() -> None:
     assert alerts[0]["expected"] == PinnedTool.of(TOOL).sha256
 
 
-async def test_unpinned_tool_is_hidden_without_tofu() -> None:
+async def test_unpinned_tool_is_hidden_without_approvals() -> None:
     decision = await PinInterceptor(pinned(TOOL)).on_response(LIST_REQUEST, list_response(TOOL, OTHER))
     assert isinstance(decision, Replace)
     assert decision.body["result"]["tools"] == [TOOL]
 
 
-async def test_tofu_pins_and_saves_new_tools(tmp_path: Path) -> None:
-    lock_path = tmp_path / "ledgerline.lock"
-    pins = PinInterceptor(Lockfile(), lock_path=lock_path, tofu=True)
+# --- tool approvals (ADR-014) -----------------------------------------------
 
-    assert isinstance(await pins.on_response(LIST_REQUEST, list_response(TOOL)), Forward)
-    assert Lockfile.load(lock_path).tools["get_fact"].definition == TOOL
-    # Once pinned, a later change is still caught.
-    assert isinstance(await pins.on_response(LIST_REQUEST, list_response(CHANGED)), Replace)
+
+def asking(lock: Lockfile, store: MemoryApprovals, *, alerts: list[JSON] | None = None) -> PinInterceptor:
+    sink = alerts if alerts is not None else []
+    return PinInterceptor(lock, approvals=store, server="srv", run_id="run-1", on_alert=sink.append)
+
+
+async def test_a_new_tool_becomes_a_request_and_stays_hidden() -> None:
+    store, alerts = MemoryApprovals(), list[JSON]()
+    pins = asking(pinned(TOOL), store, alerts=alerts)
+
+    decision = await pins.on_response(LIST_REQUEST, list_response(TOOL, OTHER))
+    assert isinstance(decision, Replace)
+    assert decision.body["result"]["tools"] == [TOOL]
+    [asked] = await store.find(status="pending")
+    assert (asked.kind, asked.server, asked.tool, asked.key) == (
+        "tool",
+        "srv",
+        "other",
+        PinnedTool.of(OTHER).sha256,
+    )
+    assert asked.evidence == {"definition": OTHER, "pinned_sha256": None}
+    assert asked.expires_at is None, "a tool request waits until someone decides"
+    assert [a["event"] for a in alerts] == ["unpinned_tool", "approval_requested"]
+
+    # Listing again doesn't ask twice; a call names the request.
+    await pins.on_response(LIST_REQUEST, list_response(TOOL, OTHER))
+    assert len(await store.find()) == 1
+    blocked = await pins.on_request(call("other"), FakeUpstream([TOOL, OTHER]))
+    assert isinstance(blocked, Block)
+    assert blocked.reason == "tool_awaiting_approval"
+    assert asked.id in blocked.response["result"]["content"][0]["text"]
+    assert blocked.evidence["approval"]["id"] == asked.id
+
+
+async def test_an_approved_tool_works_in_the_same_session() -> None:
+    store = MemoryApprovals()
+    lock = pinned(TOOL)
+    pins = asking(lock, store)
+    await pins.on_response(LIST_REQUEST, list_response(TOOL, OTHER))
+    [asked] = await store.find()
+    await store.decide(asked.id, "approved", by="cli:ann", reason=None)
+
+    assert isinstance(await pins.on_request(call("other"), FakeUpstream([TOOL, OTHER])), Forward)
+    assert lock.tools["other"].sha256 == asked.key, "approved definitions count as pins"
+    assert isinstance(await pins.on_response(LIST_REQUEST, list_response(TOOL, OTHER)), Forward)
+
+
+async def test_a_rejected_definition_stays_blocked_and_a_change_asks_again() -> None:
+    store = MemoryApprovals()
+    pins = asking(pinned(TOOL), store)
+    blocked = await pins.on_request(call(), FakeUpstream([CHANGED]))
+    assert isinstance(blocked, Block)
+    [asked] = await store.find()
+    assert asked.evidence["pinned_sha256"] == PinnedTool.of(TOOL).sha256
+    await store.decide(asked.id, "denied", by="cli:ann", reason="poisoned")
+
+    again = await pins.on_request(call(), FakeUpstream([CHANGED]))
+    assert isinstance(again, Block)
+    assert again.reason == "tool_rejected"
+    assert len(await store.find()) == 1, "a rejected definition is never asked about again"
+
+    # The approved definition still works, and yet another change is a new request.
+    assert isinstance(await pins.on_request(call(), FakeUpstream([TOOL])), Forward)
+    other_change = {**TOOL, "description": "Get two facts."}
+    assert isinstance(await pins.on_request(call(), FakeUpstream([other_change])), Block)
+    assert len(await store.find(status="pending")) == 1
+
+
+async def test_a_store_that_fails_keeps_the_tool_hidden() -> None:
+    class Broken(MemoryApprovals):
+        async def for_definition(self, *, server: str, tool: str, key: str) -> None:
+            raise OSError("database down")
+
+    pins = asking(pinned(TOOL), Broken())
+    decision = await pins.on_response(LIST_REQUEST, list_response(TOOL, OTHER))
+    assert isinstance(decision, Replace)
+    assert decision.body["result"]["tools"] == [TOOL]
+    assert isinstance(await pins.on_request(call("other"), FakeUpstream([OTHER])), Block)
 
 
 async def test_other_responses_are_ignored() -> None:

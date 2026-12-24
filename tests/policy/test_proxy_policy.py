@@ -16,6 +16,7 @@ from ledgerline.ledger.digest import Digester
 from ledgerline.ledger.interceptor import LedgerInterceptor
 from ledgerline.ledger.schema import SCHEMA_VERSION, Entry
 from ledgerline.ledger.store import MemoryStore
+from ledgerline.pin.lockfile import Lockfile
 from ledgerline.policy.bundle import init_folder, load_bundle
 from ledgerline.policy.engine import PolicyEngine
 from ledgerline.policy.interceptor import PolicyInterceptor
@@ -128,8 +129,9 @@ def test_a_bad_policy_folder_stops_the_proxy_before_the_server_starts(
 ) -> None:
     (policy_dir / "rules.cedar").write_text("permit (principal, action, resource);")
     started = tmp_path / "started"
+    Lockfile().save(tmp_path / "l.lock")
     code = main(
-        ["proxy", "stdio", "--tofu", "--lock", str(tmp_path / "l.lock"), "--policy", str(policy_dir), "--",
+        ["proxy", "stdio", "--lock", str(tmp_path / "l.lock"), "--policy", str(policy_dir), "--",
          "touch", str(started)]
     )  # fmt: skip
     assert code == 2

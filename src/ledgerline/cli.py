@@ -12,9 +12,11 @@
     ledgerline policy init | check | test [DIR]                   create, check or test a policy folder
     ledgerline login URL | logout URL | connections               sign in to remote servers
 
-Proxy options: --lock FILE, --tofu, --no-verify-each-call, --policy DIR, and
-for the ledger --ledger URL (or LEDGERLINE_DATABASE_URL), --run-id, --tenant,
---user, --digest-key FILE, --keep-args. A remote server's static key goes in
+Proxy options: --lock FILE, --no-verify-each-call, --policy DIR, and for the
+ledger --ledger URL (or LEDGERLINE_DATABASE_URL), --run-id, --tenant, --user,
+--digest-key FILE, --keep-args. With a ledger, new tools and calls the rulebook
+holds for a person become approval requests: --approval-timeout MINUTES,
+--review-url URL. A remote server's static key goes in
 --header-file FILE or --header-env NAME=VARIABLE, never on the command line.
 """
 
@@ -26,7 +28,8 @@ import logging
 import os
 import secrets
 import sys
-from datetime import UTC, datetime
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -37,6 +40,7 @@ from mcp.client.stdio import stdio_client
 from mcp.client.streamable_http import streamable_http_client
 
 from ledgerline import __version__
+from ledgerline.approval.gate import DEFAULT_EXPIRES_IN, DEFAULT_REVIEW_URL, ApprovalGate
 from ledgerline.approval.store import (
     Approval,
     ApprovalError,
@@ -166,9 +170,6 @@ def build_parser() -> argparse.ArgumentParser:
     for p in (stdio, http):
         p.add_argument("--lock", type=Path, default=DEFAULT_LOCKFILE, help="lock file (default: %(default)s)")
         p.add_argument(
-            "--tofu", action="store_true", help="pin unknown tools on first use instead of refusing them"
-        )
-        p.add_argument(
             "--no-verify-each-call",
             dest="verify_each_call",
             action="store_false",
@@ -199,6 +200,19 @@ def build_parser() -> argparse.ArgumentParser:
             "--keep-args",
             action="store_true",
             help="also store raw arguments (erasable, apart from the chain)",
+        )
+        p.add_argument(
+            "--approval-timeout",
+            type=positive_minutes,
+            default=DEFAULT_EXPIRES_IN,
+            metavar="MINUTES",
+            help="how long a call waits for a person before it counts as denied (default: 15)",
+        )
+        p.add_argument(
+            "--review-url",
+            default=DEFAULT_REVIEW_URL,
+            metavar="URL",
+            help="where people approve requests; the agent is sent there (default: %(default)s)",
         )
 
     login = commands.add_parser("login", help="sign in to a remote MCP server (opens your browser)")
@@ -283,13 +297,40 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def load_lock(path: Path, tofu: bool) -> Lockfile:
-    if tofu and not path.exists():
+def positive_minutes(text: str) -> timedelta:
+    try:
+        minutes = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a number of minutes: {text!r}") from None
+    if not 0 < minutes <= 7 * 24 * 60:
+        raise argparse.ArgumentTypeError("give between 0 and 10080 minutes (a week)")
+    return timedelta(minutes=minutes)
+
+
+def load_lock(path: Path, *, approvals: bool) -> Lockfile:
+    """The pins. Without a lock file, a proxy with approvals starts empty: every tool waits for a person."""
+    if approvals and not path.exists():
+        log.warning("%s not found: every tool stays hidden until a person approves it", path)
         return Lockfile()
     return Lockfile.load(path)
 
 
-def policy_step(args: argparse.Namespace, lock: Lockfile) -> PolicyInterceptor | None:
+@dataclass
+class Databases:
+    """The ledger and the approvals, both in the ledger database."""
+
+    url: str
+    ledger: PostgresStore
+    approvals: PostgresApprovals
+
+    async def aclose(self) -> None:
+        await self.ledger.aclose()
+        await self.approvals.aclose()
+
+
+def policy_step(
+    args: argparse.Namespace, lock: Lockfile, gate: ApprovalGate | None = None
+) -> PolicyInterceptor | None:
     """The policy check, if a policy folder was given. A bad folder raises PolicyError: no start (ADR-012)."""
     if args.policy is None:
         log.warning("no policy configured: calls aren't checked against a rulebook (use --policy DIR)")
@@ -297,41 +338,59 @@ def policy_step(args: argparse.Namespace, lock: Lockfile) -> PolicyInterceptor |
     bundle = load_bundle(args.policy)
     kept = archive(bundle)
     log.info("checking calls against %s (rulebook %s, kept in %s)", args.policy, bundle.sha256[:12], kept)
-    return PolicyInterceptor(PolicyEngine(bundle), lock=lock, user=args.user)
+    return PolicyInterceptor(PolicyEngine(bundle), lock=lock, user=args.user, approvals=gate)
 
 
-def build_chain(args: argparse.Namespace, server: str) -> tuple[Interceptor, PostgresStore | None]:
-    """Pin check, then policy, wrapped by the ledger when one is configured (write-before-forward)."""
-    lock = load_lock(args.lock, args.tofu)
+def build_chain(args: argparse.Namespace, server: str) -> tuple[Interceptor, Databases | None]:
+    """Pin check, then policy, wrapped by the ledger when one is configured (write-before-forward).
+
+    With a ledger, approvals live in the same database (ADR-015): new or changed tools
+    and calls the rulebook holds for a person become requests instead of plain refusals.
+    """
+    run_id = args.run_id or new_run_id()
+    approvals = PostgresApprovals(args.ledger) if args.ledger else None
+    digester = Digester.from_file(args.digest_key) if args.ledger else None
+    lock = load_lock(args.lock, approvals=approvals is not None)
     links: list[Interceptor] = [
-        PinInterceptor(lock, lock_path=args.lock, tofu=args.tofu, verify_each_call=args.verify_each_call)
+        PinInterceptor(
+            lock, verify_each_call=args.verify_each_call, approvals=approvals, server=server, run_id=run_id
+        )
     ]
-    if policy := policy_step(args, lock):
+    gate = None
+    if approvals is not None and digester is not None:
+        gate = ApprovalGate(
+            approvals,
+            run_id=run_id,
+            server=server,
+            digester=digester,
+            expires_in=args.approval_timeout,
+            review_url=args.review_url,
+        )
+    if policy := policy_step(args, lock, gate):
         links.append(policy)
     chain = Chain(links)
-    if not args.ledger:
+    if approvals is None or digester is None:
         log.warning("no ledger configured: tool calls are not recorded (use --ledger or $%s)", DATABASE_ENV)
         return chain, None
 
     def pinned_hash(name: str) -> str | None:
-        pin = lock.tools.get(name)  # read at call time: --tofu adds pins as it goes
+        pin = lock.tools.get(name)  # read at call time: approved tools are added as they are approved
         return pin.sha256 if pin else None
 
     store = PostgresStore(args.ledger)
-    run_id = args.run_id or new_run_id()
     ledger = LedgerInterceptor(
         chain,
         store,
         run_id=run_id,
         server=server,
-        digester=Digester.from_file(args.digest_key),
+        digester=digester,
         tenant=args.tenant,
         user=args.user,
         tool_hash=pinned_hash,
         keep_args=args.keep_args,
     )
     log.info("recording tool calls in the ledger as run %s", run_id)
-    return ledger, store
+    return ledger, Databases(args.ledger, store, approvals)
 
 
 def check_database(url: str) -> None:

@@ -152,7 +152,7 @@ Each concept gives the idea, why it matters here, and where it lives in the code
   1. it removes changed or unpinned tools from every `tools/list` reply, so the model never *reads* a poisoned description;
   2. it blocks calls to them.
 - **Verify-before-call:** by default, before every `tools/call`, the proxy fetches the live definition from the server and compares it with the pin. Waiting for the host to re-list isn't enough: hosts may never re-list, and servers needn't announce changes. Catching that silent case is the job of verify-before-call.
-- **TOFU** (trust on first use, `--tofu`): unknown tools are pinned the first time they are seen. It's convenient but weaker, because a server that is malicious from the start gets pinned too.
+- **No TOFU** (trust on first use): `--tofu` was removed in Phase 6 (ADR-014), because it pinned a server that was malicious from the start. With `--ledger`, a new or changed tool becomes an approval request instead: hidden until a person approves that exact definition, then usable in the same session.
 - Code: [pin/](../src/ledgerline/pin/).
 
 ### 2.6 Fail closed
@@ -605,7 +605,7 @@ cli.main(argv)
  ├─ build_parser().parse_args()
  └─ run_proxy_stdio(args, command)
      ├─ build_chain(args, server="demo-weather")
-     │   ├─ load_lock(args.lock, args.tofu)              → Lockfile (or empty with --tofu)
+     │   ├─ load_lock(args.lock, approvals=…)            → Lockfile (or empty with --ledger)
      │   ├─ PinInterceptor(lock, verify_each_call=…)
      │   ├─ policy_step(): load_bundle(P) → archive() → PolicyInterceptor(PolicyEngine(bundle), lock)
      │   ├─ Chain([pin, policy])
@@ -678,7 +678,7 @@ Then the server answers on its stdout:
 server reply to tools/list
  → PinInterceptor.on_response
      for each tool: sha256_hex(tool) → _accept(name, def, sha)
-        not pinned & not tofu → alert "unpinned_tool", drop
+        not pinned → alert "unpinned_tool", drop (with a store: ask, or accept if approved)
         pinned but sha differs → alert "tool_changed", drop
      nothing dropped → FORWARD (original bytes)
      something dropped → Replace(body with kept tools, control="tool-pinning")
@@ -834,7 +834,7 @@ Each entry covers what the file does, its key symbols, what it connects to, and 
 - `print_verify` renders verification results.
 - Errors (`LockfileError`, `PolicyError`, `ValueError`, `OSError`) exit with code 2.
 - Logs go to **stderr**, because in stdio mode stdout *is* the protocol.
-- The `pinned_hash` closure reads the lock at call time, so `--tofu` pins count.
+- The `pinned_hash` closure reads the lock at call time, so tools approved mid-session count.
 
 **[jsonrpc.py](../src/ledgerline/jsonrpc.py)** is strict JSON-RPC parsing and message helpers.
 - `parse` rejects duplicate keys (`object_pairs_hook`), NaN/Infinity (`parse_constant`), batches, non-objects, a missing `"jsonrpc": "2.0"`, bad ids (bool is *not* an int id) and size over 16 MiB.
@@ -1178,7 +1178,7 @@ M='"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcont
   echo "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{$M}}"; sleep 1
   echo "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"get_weather\",\"arguments\":{\"location\":\"Pune, IN\"},$M}}"; sleep 1
   echo '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"a","name":"b"}}'; sleep 1
-} | uv run ledgerline proxy stdio --tofu --lock /tmp/w.lock -- .venv/bin/demo-weather
+} | uv run ledgerline proxy stdio --lock /tmp/w.lock -- .venv/bin/demo-weather   # after: uv run ledgerline pin --yes --lock /tmp/w.lock -- .venv/bin/demo-weather
 ```
 What to expect:
 - stderr shows warnings (no policy, no ledger) and "pinned new tool 'get_weather' on first use";
@@ -1235,7 +1235,7 @@ Set breakpoints in `PinInterceptor.on_request`, `PolicyInterceptor.on_request` o
 make db-up                                   # Postgres on 127.0.0.1:55432 + migrations
 export LEDGERLINE_DATABASE_URL=postgresql://ledgerline_app:app-dev-password@127.0.0.1:55432/ledgerline
 uv run demo-client --call get_weather --args '{"location":"Pune, IN"}' \
-  -- .venv/bin/ledgerline proxy stdio --tofu --lock /tmp/w.lock --run-id try1 -- .venv/bin/demo-weather
+  -- .venv/bin/ledgerline proxy stdio --lock /tmp/w.lock --run-id try1 -- .venv/bin/demo-weather
 uv run ledgerline ledger runs
 uv run ledgerline ledger export --run try1
 uv run ledgerline verify --run try1          # verify_chain + the SQL LAG check
@@ -1292,7 +1292,7 @@ cd web && npx playwright test --ui                        # time-travel UI
 
 | Symptom | Look at |
 |---|---|
-| Proxy refuses to start | `cli.main` error log: lock file missing (use `ledgerline pin` or `--tofu`), bad policy folder (`policy check`), DB unreachable (`check_database`) |
+| Proxy refuses to start | `cli.main` error log: lock file missing (use `ledgerline pin`, or `--ledger` to approve tools as they appear), bad policy folder (`policy check`), DB unreachable (`check_database`) |
 | Every call blocked "could not verify the tool definition" | Upstream re-check failing: `_StdioUpstream.request` timeout, or the server erroring on `tools/list` |
 | A tool vanished from the menu | `PinInterceptor.on_response`; stderr shows `tool_changed`/`unpinned_tool` with hashes; re-run `ledgerline pin` to review |
 | Call blocked with control `ledger` | `LedgerInterceptor.on_request` except branch: DB down or permissions |

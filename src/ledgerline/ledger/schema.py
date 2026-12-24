@@ -1,9 +1,11 @@
-"""The ledger entry, version 0.3: the public format (``schema/event.schema.json`` is generated from it).
+"""The ledger entry, version 0.4: the public format (``schema/event.schema.json`` is generated from it).
 
 0.2 (Phase 5) adds ``decision.policy``: what the rulebook said and why.
 0.3 (Phase 5b) adds ``actor.upstream_account``: which account at a remote
-server a bridged call used (ADR-013). Entries written as 0.1 and 0.2 are still
-read, and their hashes still verify.
+server a bridged call used (ADR-013).
+0.4 (Phase 6) adds ``decision.approval``: the person's approval a call waited for
+or ran under (ADR-015). Entries written as 0.1 to 0.3 are still read, and their
+hashes still verify.
 
 Every entry has every field, with ``null`` where a value doesn't apply yet, so
 the bytes that get hashed never depend on which fields a writer chose to omit.
@@ -24,7 +26,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-SCHEMA_VERSION = "0.3"
+SCHEMA_VERSION = "0.4"
 HEX64 = r"^[0-9a-f]{64}$"
 
 
@@ -84,12 +86,26 @@ class TaintRecord(_Strict):
     )
 
 
+class ApprovalRecord(_Strict):
+    id: str = Field(pattern=r"^ap-[a-z0-9]{8}$", description="The request (`ledgerline approvals show ID`).")
+    status: Literal["pending", "approved", "denied", "expired"] = Field(
+        description="'pending': refused, waiting for a person; 'approved': the call ran under this approval."
+    )
+    expires_at: str | None = Field(description="When silence turns into a deny (ISO 8601).")
+    decided_by: str | None = Field(description="Who decided, e.g. 'cli:alice'; null while pending.")
+    decided_at: str | None
+    reason: str | None = Field(description="The reviewer's reason, if they gave one.")
+
+
 class DecisionRecord(_Strict):
     effect: Literal["allow", "deny"] = Field(description="What was enforced.")
     control: str | None = Field(description="Which control decided, e.g. 'verify-before-call'.")
     reason: str | None
     policy: PolicyRecord | None = Field(
         default=None, description="Set from 0.2 when a rulebook is configured and the call reached it."
+    )
+    approval: ApprovalRecord | None = Field(
+        default=None, description="Set from 0.4 when the call needed a person's approval (ADR-015)."
     )
 
 
@@ -102,7 +118,7 @@ class OutcomeRecord(_Strict):
 
 
 class Entry(_Strict):
-    schema_version: Literal["0.1", "0.2", "0.3"]
+    schema_version: Literal["0.1", "0.2", "0.3", "0.4"]
     seq: int = Field(ge=1, description="Position in the run's chain, from 1, with no gaps.")
     ts: str = Field(description="When it was written, RFC 3339 UTC with milliseconds.")
     run_id: str = Field(description="The chain this entry belongs to (one proxy session).")

@@ -27,7 +27,7 @@ from ledgerline.jsonrpc import JSON, Id, Message, client_name, tool_error_result
 from ledgerline.ledger.digest import Digester
 from ledgerline.ledger.schema import SCHEMA_VERSION
 from ledgerline.ledger.store import LedgerStore
-from ledgerline.proxy.events import CONTROL_LEDGER, CONTROL_POLICY, TAINT
+from ledgerline.proxy.events import CONTROL_APPROVAL, CONTROL_LEDGER, CONTROL_POLICY, TAINT
 from ledgerline.proxy.interceptor import Block, Decision, Direction, Interceptor, Replace, Upstream
 
 log = logging.getLogger("ledgerline.ledger")
@@ -134,6 +134,7 @@ class LedgerInterceptor(Interceptor):
             "control": control,
             "reason": reason,
             "policy": self._policy(decision.evidence.get(CONTROL_POLICY)),
+            "approval": decision.evidence.get(CONTROL_APPROVAL),
         }
         try:
             entry = await self.store.append(

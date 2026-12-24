@@ -25,6 +25,7 @@ CONTROL_VERIFY = "verify-before-call"
 CONTROL_PARSING = "strict-parsing"
 CONTROL_LEDGER = "ledger"  # fail closed: a call that couldn't be recorded isn't forwarded
 CONTROL_POLICY = "policy"  # Phase 5: the rulebook said deny or needs approval, or the policy check failed
+CONTROL_APPROVAL = "approval"  # Phase 6: waiting for a person, or an approval let one call through
 
 # Evidence key on a response decision: this result tainted the session (Phase 5, ADR-011).
 TAINT = "taint"

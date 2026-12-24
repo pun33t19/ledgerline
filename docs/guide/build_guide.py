@@ -642,7 +642,7 @@ def d_flow_on_request() -> Drawing:
         ['upstream.request("tools/list")', "follows nextCursor pages"],
     )
     diamond(d, cx, steps_y[4], 150, 40, ["tool still", "listed ?"])
-    diamond(d, cx, steps_y[5], 150, 40, ["sha256 == pinned ?", "(or --tofu: pin it)"])
+    diamond(d, cx, steps_y[5], 150, 40, ["sha256 == pinned ?", "(or approved: pin it)"])
     box(d, cx - 75, 6, 150, 26, "FORWARD original bytes", [], colors.HexColor("#e6f4ea"), OK)
     arrow(d, cx, 382, cx, steps_y[0] + 20)
     for a, b in itertools.pairwise(steps_y):
@@ -689,7 +689,7 @@ def d_flow_list_filter() -> Drawing:
     box(d, 185, 22, 130, 26, "keep the tool", [], colors.HexColor("#e6f4ea"), OK)
     arrow(d, 250, 75, 250, 48, "yes", label_dx=9, label_dy=-2)
     note_bg, note_edge = colors.HexColor("#fff8dc"), colors.HexColor("#c9a227")
-    box(d, W - 140, 145, 140, 30, "--tofu ? pin + keep", ["else: drop + alert"], note_bg, note_edge)
+    box(d, W - 140, 145, 140, 30, "approved ? pin + keep", ["else: drop + ask"], note_bg, note_edge)
     arrow(d, 325, 160, W - 140, 160, "no")
     box(d, W - 140, 80, 140, 30, "drop + alert", ["event: tool_changed"], DANGER_BG, DANGER)
     arrow(d, 325, 95, W - 140, 95, "no", color=DANGER)
@@ -1206,7 +1206,7 @@ FILES: dict[str, tuple[str, str]] = {
     "tests/proxy/test_sse.py": ("2", "SSE splitting across chunk boundaries."),
     "tests/proxy/test_stdio_e2e.py": (
         "2",
-        "Byte-identical transparency, rug pull blocked, garbage, missing lock, tofu.",
+        "Byte-identical transparency, rug pull blocked, garbage, missing lock.",
     ),
     "tests/test_cli.py": ("2", "`ledgerline pin` review, changes, declining; usage errors."),
     "tests/test_jsonrpc.py": ("2", "Message classification, rejections, Hypothesis fuzzing."),
@@ -1239,6 +1239,10 @@ FILES: dict[str, tuple[str, str]] = {
     "src/ledgerline/approval/__init__.py": (
         "6",
         "Human approval: requests that wait for a person, no call held open.",
+    ),
+    "src/ledgerline/approval/gate.py": (
+        "6",
+        "A call needing approval: run an approved identical retry once, else ask and answer at once (link or error).",
     ),
     "src/ledgerline/approval/store.py": (
         "6",
@@ -1294,6 +1298,14 @@ FILES: dict[str, tuple[str, str]] = {
     "tests/approval/test_cli.py": (
         "6",
         "`ledgerline approvals` list, show, approve, deny; deciding needs the reviewer role.",
+    ),
+    "tests/approval/test_gate.py": (
+        "6",
+        "Ask, approve, retry once; deny, expiry, new arguments, taint stays; input_required vs tool error.",
+    ),
+    "tests/approval/test_proxy_approvals.py": (
+        "6",
+        "The real proxy and Postgres: a new tool, then a held call, each approved by the reviewer role.",
     ),
     "tests/approval/test_store.py": (
         "6",
@@ -2121,7 +2133,7 @@ def section_phase2() -> list:
                 [
                     "2",
                     "`cli.py` → `build_chain()`",
-                    "`Lockfile.load()` (recomputes every hash; refuses a missing lock unless `--tofu`); creates `PinInterceptor` in a `Chain`. Since Phase 4 it wraps that chain in `LedgerInterceptor` when `--ledger` is set (the Phase 2 `--log` file is gone).",
+                    "`Lockfile.load()` (recomputes every hash; refuses a missing lock unless `--ledger` is set, when every tool waits for approval); creates `PinInterceptor` in a `Chain`. Since Phase 4 it wraps that chain in `LedgerInterceptor` when `--ledger` is set (the Phase 2 `--log` file is gone).",
                 ],
                 [
                     "3",
@@ -3701,7 +3713,7 @@ def section_testing() -> list:
                 [
                     "`tests/proxy/test_stdio_e2e.py`",
                     "end-to-end",
-                    "**Byte-identical** replay of fixtures; rug pull blocked; garbage; missing lock; tofu.",
+                    "**Byte-identical** replay of fixtures; rug pull blocked; garbage; missing lock.",
                 ],
                 [
                     "`tests/proxy/test_http_e2e.py`",

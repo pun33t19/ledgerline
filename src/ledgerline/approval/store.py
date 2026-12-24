@@ -92,6 +92,10 @@ class ApprovalStore(Protocol):
         """Take the approval for this call, once: the approved, unexpired, unused request, now marked used."""
         ...
 
+    async def for_definition(self, *, server: str, tool: str, key: str) -> Approval | None:
+        """The newest request about this tool definition (ADR-014): pending, approved or denied."""
+        ...
+
     async def aclose(self) -> None: ...
 
 
@@ -216,6 +220,11 @@ class MemoryApprovals:
         self._rows[taken.id] = taken
         return taken
 
+    async def for_definition(self, *, server: str, tool: str, key: str) -> Approval | None:
+        wanted = ("tool", server, tool, key)
+        asked = [a for a in self._rows.values() if (a.kind, a.server, a.tool, a.key) == wanted]
+        return max(asked, key=lambda a: a.requested_at) if asked else None
+
     async def aclose(self) -> None:
         return None
 
@@ -239,6 +248,10 @@ _PENDING_TOOL = (
     " WHERE kind = 'tool' AND server = %s AND tool = %s AND key = %s AND status = 'pending'"
 )
 _GET = "SELECT * FROM approvals WHERE id = %s"
+_DEFINITION = (
+    "SELECT * FROM approvals WHERE kind = 'tool' AND server = %s AND tool = %s AND key = %s"
+    " ORDER BY requested_at DESC, id LIMIT 1"
+)
 _FIND = (
     "SELECT * FROM approvals"
     " WHERE (%s::text IS NULL OR status = %s) AND (%s::text IS NULL OR run_id = %s)"
@@ -342,6 +355,10 @@ class PostgresApprovals:
 
     async def use(self, *, run_id: str, tool: str, key: str) -> Approval | None:
         rows = await self._fetch(_USE, (run_id, tool, key))
+        return rows[0] if rows else None
+
+    async def for_definition(self, *, server: str, tool: str, key: str) -> Approval | None:
+        rows = await self._fetch(_DEFINITION, (server, tool, key))
         return rows[0] if rows else None
 
     async def aclose(self) -> None:

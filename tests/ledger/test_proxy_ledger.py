@@ -82,13 +82,18 @@ async def test_silent_rug_pull_is_recorded_and_tampering_is_caught(
     assert effects == ["allow", "allow", "allow", "deny"]
     blocked = recorded[-1]
     # Entry format 0.2: `policy` is always present (null with no rulebook), so the
-    # hashed bytes never depend on a field being left out.
-    assert blocked["decision"] == {
+    # hashed bytes never depend on a field being left out. With a ledger, the changed
+    # definition also became a request for a person (ADR-014), named in the entry (0.4).
+    decision = blocked["decision"]
+    assert isinstance(decision, dict)
+    approval = decision.pop("approval")
+    assert decision == {
         "effect": "deny",
         "control": "verify-before-call",
-        "reason": "tool_changed",
+        "reason": "tool_awaiting_approval",
         "policy": None,
     }
+    assert approval["status"] == "pending"
     assert blocked["actor"]["user"] == "alice"  # type: ignore[index]
     assert verify(pg_app_url, "rugpull-1").returncode == 0
 

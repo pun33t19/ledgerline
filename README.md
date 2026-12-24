@@ -132,7 +132,7 @@ ledgerline pin --http https://example.com/mcp
 ledgerline proxy http --upstream https://example.com/mcp
 ```
 
-In an MCP host config such as Claude Desktop's, wrap the server's command with `ledgerline proxy stdio --lock … --policy … --`. Useful flags: `--tofu` (pin unknown tools on first use) and `--no-verify-each-call` (faster, but misses silent rug pulls).
+In an MCP host config such as Claude Desktop's, wrap the server's command with `ledgerline proxy stdio --lock … --policy … --`. Useful flags: `--no-verify-each-call` (faster, but misses silent rug pulls) and, with `--ledger`, `--approval-timeout MINUTES`: new or changed tools, and calls the rulebook holds for a person, become approval requests (`ledgerline approvals list`) instead of plain refusals.
 
 The starter rulebook trusts no tool, so the first result taints the session. List the tools whose output you trust in `ledgerline-policy/settings.toml`, write test cases in `cases.yaml` and run `ledgerline policy test`. `ledgerline ui --policy ledgerline-policy` lets you try calls against your rules in the browser. See [`examples/policies/support/`](examples/policies/support) for a worked example.
 

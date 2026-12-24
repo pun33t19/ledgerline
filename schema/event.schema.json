@@ -56,9 +56,100 @@
       "title": "Actor",
       "type": "object"
     },
+    "ApprovalRecord": {
+      "additionalProperties": false,
+      "properties": {
+        "decided_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Decided At"
+        },
+        "decided_by": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Who decided, e.g. 'cli:alice'; null while pending.",
+          "title": "Decided By"
+        },
+        "expires_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When silence turns into a deny (ISO 8601).",
+          "title": "Expires At"
+        },
+        "id": {
+          "description": "The request (`ledgerline approvals show ID`).",
+          "pattern": "^ap-[a-z0-9]{8}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The reviewer's reason, if they gave one.",
+          "title": "Reason"
+        },
+        "status": {
+          "description": "'pending': refused, waiting for a person; 'approved': the call ran under this approval.",
+          "enum": [
+            "pending",
+            "approved",
+            "denied",
+            "expired"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "status",
+        "expires_at",
+        "decided_by",
+        "decided_at",
+        "reason"
+      ],
+      "title": "ApprovalRecord",
+      "type": "object"
+    },
     "DecisionRecord": {
       "additionalProperties": false,
       "properties": {
+        "approval": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ApprovalRecord"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Set from 0.4 when the call needed a person's approval (ADR-015)."
+        },
         "control": {
           "anyOf": [
             {
@@ -408,7 +499,8 @@
       "enum": [
         "0.1",
         "0.2",
-        "0.3"
+        "0.3",
+        "0.4"
       ],
       "title": "Schema Version",
       "type": "string"
@@ -501,6 +593,6 @@
     "prev_hash",
     "entry_hash"
   ],
-  "title": "Ledgerline ledger entry v0.3",
+  "title": "Ledgerline ledger entry v0.4",
   "type": "object"
 }

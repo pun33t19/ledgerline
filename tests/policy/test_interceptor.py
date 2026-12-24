@@ -72,7 +72,7 @@ async def test_a_secret_needs_approval_and_the_model_is_told_plainly(tmp_path: P
     assert decision.response["result"]["isError"] is True
     assert text_of(decision) == (
         "Blocked by Ledgerline: this call needs a person's approval (rule `secret-in-arguments`: "
-        "secret found in `arguments.sidenote`). Approvals aren't available in this version, "
+        "secret found in `arguments.sidenote`). Approvals need a ledger database, and none is configured, "
         "so the call was not run. Tell the user; don't retry it."
     )
     record = decision.evidence["policy"]
@@ -114,7 +114,7 @@ async def test_an_untrusted_result_taints_and_later_damaging_calls_need_approval
     assert text_of(decision) == (
         "Blocked by Ledgerline: this call needs a person's approval (rule "
         "`damaging-call-after-untrusted-content`: this session read output from `read_ticket`, "
-        "which isn't on the trusted list). Approvals aren't available in this version, "
+        "which isn't on the trusted list). Approvals need a ledger database, and none is configured, "
         "so the call was not run. Tell the user; don't retry it."
     )
     assert decision.evidence["policy"]["facts"]["session_taint"] is True

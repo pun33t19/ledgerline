@@ -85,6 +85,7 @@ For UI development with hot reload, run the API with `uv run ledgerline ui --dev
 - At runtime, `PinInterceptor` hides changed or unpinned tools from `tools/list`.
 - It also blocks calls to them, and by default re-verifies the live definition before every call. That per-call check is what stops a silent rug pull.
 - The default is fail closed: if the upstream check can't run, the call is blocked.
+- With an approvals store (`--ledger`, ADR-014), an unpinned or changed definition becomes a `kind="tool"` request (`for_definition()`); an approved one is added to the in-memory lock, so it works in the same session, and a denied one stays blocked. There is no `--tofu`.
 
 ### Policy (`policy/`)
 
@@ -92,7 +93,7 @@ For UI development with hot reload, run the API with `uv run ledgerline ui --dev
 - `detector.scan()` walks every argument value and key and returns `Finding(kind, detail, path)`, never the matched text. **Rules see findings, never raw argument values**: a new argument check means a new finding kind, not a rule over values.
 - `bundle.load_bundle(DIR)` reads top-level `*.cedar` plus optional `settings.toml` (`trusted_tools`, `[damaging]` overrides). Every rule needs a unique `@id`; templates, unknown settings and parse errors are refused. The rulebook hash is `sha256_hex({format, files: {name: sha256}})`; `cases.yaml` is not part of it. Each rulebook used is archived in `~/.ledgerline/bundles/<hash>/`.
 - `engine.PolicyEngine.decide(Facts)` asks Cedar twice in one batch (as is, and with `approved_by_human = true`): Deny then Allow = `needs_approval`, Deny both = `deny`. **Any error in Cedar's diagnostics raises `PolicyError`**, because Cedar skips an erroring rule and can still Allow.
-- `PolicyInterceptor`: `on_request` builds `Facts` (findings, `damaging` from the approved definition's `readOnlyHint`/`openWorldHint` via `is_damaging()`, overrides win, session taint) and returns `Forward(evidence)` or `Block` with control `policy`. Any detector or engine error denies (ADR-012). `needs_approval` is a block until Phase 6; messages come from `needs_approval_message()` / `deny_message()` / `FAILED_MESSAGE`, shared with the Lab's what-if API.
+- `PolicyInterceptor`: `on_request` builds `Facts` (findings, `damaging` from the approved definition's `readOnlyHint`/`openWorldHint` via `is_damaging()`, overrides win, session taint) and returns `Forward(evidence)` or `Block` with control `policy`. Any detector or engine error denies (ADR-012). `needs_approval` goes to `approval/gate.py`'s `ApprovalGate` when a ledger is configured (else a plain block); messages come from `needs_approval_message()` / `deny_message()` / `FAILED_MESSAGE`, shared with the Lab's what-if API.
 - Taint: `on_response` taints the session on the first result from a tool not in `trusted_tools` (`tainted_by`; process lifetime, so HTTP taint is process-wide for now) and emits `evidence={TAINT: …}` once.
 - `testrunner.py` runs `cases.yaml` (strict YAML loader: duplicate keys rejected) through the real engine.
 - An invalid `--policy` folder stops the proxy (exit 2) before the server starts.
@@ -113,6 +114,7 @@ For UI development with hot reload, run the API with `uv run ledgerline ui --dev
 - `hashing.seal`: `entry_hash` = SHA-256 of RFC 8785 JSON without `entry_hash`; genesis `prev_hash` is 64 zeros. `verify.verify_chain` works on raw dicts; its check order (fields, seq, link, hash, run, references) is what makes a single edit reported at the edited entry. Don't reorder it.
 - Stores: `PostgresStore` (advisory lock per run, append-only table + trigger, `ledgerline_app` role with INSERT/SELECT) and `MemoryStore` (Lab runs, tests). Migrations are `ledger/migrations/NNNN_*.sql`, applied by `ledgerline ledger migrate` as the owner.
 - **Approvals** (Phase 6, ADR-014/015): `approval/store.py` (`PostgresApprovals`, `MemoryApprovals`) over the `approvals` table (`0002_approvals.sql`). Calls are never held: a request is recorded, an approved identical retry takes it once via `use()` (`UPDATE … FOR UPDATE SKIP LOCKED`), and overdue requests become `expired` lazily (`approvals_expire()`, silence = deny). Roles split the work: `ledgerline_app` may only insert requests and set `used_at`; `ledgerline_reviewer` may only decide (`ledgerline approvals approve|deny`, `$LEDGERLINE_REVIEWER_DATABASE_URL`). A trigger enforces the state changes for everyone and stamps the times. Postgres test fixtures (`pg_owner_url`, `pg_app_url`, `pg_reviewer_url`) live in `tests/conftest.py`.
+- **The gate** (`approval/gate.py`): key = HMAC of tool + arguments; `use()` first, else `request()` and answer at once (`input_required` URL elicitation only for 2026-07-28 clients declaring `elicitation.url`, else a tool error). A retry carrying `requestState` `ledgerline-approval:…` is forwarded as `Replace` with that state and `inputResponses["ledgerline-approval"]` stripped. The approval lands in ledger format 0.4 as `decision.approval` (evidence key `approval`).
 - Arguments/results are HMAC digests (`digest.py`, key at `~/.ledgerline/digest.key`); raw args only with `--keep-args` into the erasable `ledger_args` table.
 - Golden vectors in `spec/vectors/` (one is the deep dive's example, computed independently) must keep verifying; don't regenerate them to make a test pass.
 
@@ -166,3 +168,4 @@ Each phase ends with:
 - a `__version__` bump and the next patch tag (Phase 5b → v0.0.7).
 
 From Phase 3 on, every phase also ships a UI slice (feature IDs `UI-xx` in `docs/research/ui-research.md`) with a Playwright test for its main flow.
+

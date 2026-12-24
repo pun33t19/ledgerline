@@ -298,6 +298,37 @@ export interface components {
              */
             type: "alert";
         };
+        /** ApprovalRecord */
+        ApprovalRecord: {
+            /** Decided At */
+            decided_at: string | null;
+            /**
+             * Decided By
+             * @description Who decided, e.g. 'cli:alice'; null while pending.
+             */
+            decided_by: string | null;
+            /**
+             * Expires At
+             * @description When silence turns into a deny (ISO 8601).
+             */
+            expires_at: string | null;
+            /**
+             * Id
+             * @description The request (`ledgerline approvals show ID`).
+             */
+            id: string;
+            /**
+             * Reason
+             * @description The reviewer's reason, if they gave one.
+             */
+            reason: string | null;
+            /**
+             * Status
+             * @description 'pending': refused, waiting for a person; 'approved': the call ran under this approval.
+             * @enum {string}
+             */
+            status: "pending" | "approved" | "denied" | "expired";
+        };
         /** CheckResult */
         CheckResult: {
             /**
@@ -454,6 +485,8 @@ export interface components {
         };
         /** DecisionRecord */
         DecisionRecord: {
+            /** @description Set from 0.4 when the call needed a person's approval (ADR-015). */
+            approval?: components["schemas"]["ApprovalRecord"] | null;
             /**
              * Control
              * @description Which control decided, e.g. 'verify-before-call'.
@@ -513,7 +546,7 @@ export interface components {
              * Schema Version
              * @enum {string}
              */
-            schema_version: "0.1" | "0.2" | "0.3";
+            schema_version: "0.1" | "0.2" | "0.3" | "0.4";
             /**
              * Seq
              * @description Position in the run's chain, from 1, with no gaps.

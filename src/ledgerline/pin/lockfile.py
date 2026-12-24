@@ -56,7 +56,10 @@ class Lockfile:
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except FileNotFoundError:
-            raise LockfileError(f"{path} not found; run `ledgerline pin` first (or use --tofu)") from None
+            raise LockfileError(
+                f"{path} not found; run `ledgerline pin` first"
+                " (or use --ledger to approve tools as they appear)"
+            ) from None
         except (OSError, ValueError) as e:
             raise LockfileError(f"cannot read {path}: {e}") from None
 

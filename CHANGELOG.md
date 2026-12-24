@@ -4,9 +4,22 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+- **Approvals store and reviewer role** (Phase 6). An `approvals` table next to the ledger (migration 0002) and `ledgerline approvals list | show | approve | deny`. The proxy's role may only ask and mark an approval used. Deciding needs the separate `ledgerline_reviewer` role (`$LEDGERLINE_REVIEWER_DATABASE_URL`, `ledger migrate --reviewer-password-env`). A trigger enforces the state changes for every role.
+- **Calls the rulebook holds for a person become approval requests** (ADR-015), when the proxy has a ledger (`--ledger`). The agent is answered at once:
+  - MCP 2026-07-28 hosts that support URL elicitation get `input_required` with a link (`--review-url`, default the Lab on 127.0.0.1:8765);
+  - other hosts get a tool error that names the request and says to ask the user, then repeat the call.
+  - After approval, the identical call (same tool, same arguments, same run) runs **once**. Requests expire after `--approval-timeout` minutes (default 15), and expiry counts as a deny. The session stays tainted.
+  - Ledgerline removes its own `requestState`, and its answer to the link, before the retry reaches the server. Answering the link is never an approval.
+- **New and changed tools become approval requests** (ADR-014), with a ledger. They stay hidden and refused until a person approves that exact definition. After approval they work in the same session. A rejected definition stays blocked, and changing the tool again asks again. With a ledger, the proxy starts without a lock file, and every tool waits for approval.
+- **Ledger entry format 0.4:** `decision.approval` (id, status, expiry, who decided, when, why) on the entry of a call that waited for, or ran under, an approval. Null otherwise. Older entries and the golden vectors still verify.
+
+### Removed
+- **`--tofu`** (trust on first use). It pinned a server that was malicious from the start. Use `ledgerline pin`, or `--ledger` to approve tools as they appear.
+
 ### Changed (plan)
 - **Phase 6 redesigned** (ADR-014, ADR-015). A call that needs a person's approval is no longer held open until someone decides: it is answered at once with "ask a person, then try again" (an `input_required` link for MCP 2026-07-28 hosts that support URL elicitation, a tool error otherwise), the request is kept in Postgres, and an identical retry runs once after approval. Silence still means no: requests expire. The session stays tainted after an approved call. Temporal is dropped from Phase 6, because hosts time out long before a person decides and it would be one more server to run.
-- **Every new or changed tool needs a person's approval** (ADR-014): it stays hidden and refused until approved in the terminal, the CLI or the Lab; a rejected definition stays blocked. `--tofu` will be removed. The tool diff's approve button (UI-07) moves from Phase 8 to Phase 6.
+- **Every new or changed tool needs a person's approval** (ADR-014): it stays hidden and refused until approved in the terminal, the CLI or the Lab; a rejected definition stays blocked. The tool diff's approve button (UI-07) moves from Phase 8 to Phase 6.
 
 ## [v0.0.7] - 2026-12-20 — Phase 5b: remote servers, HTTP bridge and sign-in
 

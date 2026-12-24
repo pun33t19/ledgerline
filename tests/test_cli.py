@@ -60,8 +60,8 @@ def test_declining_writes_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
 
 
 def test_split_command() -> None:
-    assert split_command(["proxy", "stdio", "--tofu", "--", "srv", "--x"]) == (
-        ["proxy", "stdio", "--tofu"],
+    assert split_command(["proxy", "stdio", "--keep-args", "--", "srv", "--x"]) == (
+        ["proxy", "stdio", "--keep-args"],
         ["srv", "--x"],
     )
     assert split_command(["pin", "--http", "u"]) == (["pin", "--http", "u"], [])

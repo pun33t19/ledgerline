@@ -9,7 +9,6 @@ import pytest
 
 from ledgerline.demo.client import Options, run
 from ledgerline.jsonrpc import PARSE_ERROR, parse
-from ledgerline.pin.lockfile import Lockfile
 from ledgerline.proxy.interceptor import Chain
 from ledgerline.proxy.stdio import Line, StdioProxy
 from tests.conftest import BIN, FIXTURES
@@ -135,12 +134,3 @@ def test_missing_lockfile_refuses_to_start(tmp_path: Path) -> None:
     )
     assert result.returncode == 2
     assert b"run `ledgerline pin` first" in result.stderr
-
-
-async def test_tofu_creates_the_lockfile(tmp_path: Path) -> None:
-    lock = tmp_path / "new.lock"
-    command = via_proxy(lock, str(BIN / "demo-weather"), extra=("--tofu",))
-
-    await run(Options(command=command), io.StringIO())
-
-    assert set(Lockfile.load(lock).tools) == {"get_weather"}

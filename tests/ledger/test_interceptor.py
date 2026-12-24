@@ -73,7 +73,13 @@ async def test_allowed_call_is_written_before_forwarding_then_its_outcome() -> N
     assert len(entries) == 1, "the request entry exists by the time the call may be forwarded"
     request = entries[0]
     assert request["kind"] == "request"
-    assert request["decision"] == {"effect": "allow", "control": None, "reason": None, "policy": None}
+    assert request["decision"] == {
+        "effect": "allow",
+        "control": None,
+        "reason": None,
+        "policy": None,
+        "approval": None,  # always present from 0.4
+    }
     assert request["actor"] == {
         "user": "alice",
         "agent": "test-host 1.0",
@@ -104,6 +110,7 @@ async def test_blocked_call_is_recorded_as_denied_with_its_control() -> None:
         "control": "verify-before-call",
         "reason": "tool_changed",
         "policy": None,
+        "approval": None,
     }
 
 

@@ -33,13 +33,14 @@ import getpass
 import logging
 from typing import Any
 
+from ledgerline.approval.gate import ApprovalGate, has_own_state, strip_own_state
 from ledgerline.jsonrpc import JSON, Message, client_name, tool_error_result
 from ledgerline.pin.lockfile import Lockfile
 from ledgerline.policy.bundle import PolicyBundle, PolicyError
 from ledgerline.policy.detector import Finding, scan
 from ledgerline.policy.engine import ENGINE, ENGINE_VERSION, Facts, PolicyDecision, PolicyEngine
-from ledgerline.proxy.events import CONTROL_POLICY, TAINT
-from ledgerline.proxy.interceptor import FORWARD, Block, Decision, Forward, Interceptor, Upstream
+from ledgerline.proxy.events import CONTROL_APPROVAL, CONTROL_POLICY, TAINT
+from ledgerline.proxy.interceptor import FORWARD, Block, Decision, Forward, Interceptor, Replace, Upstream
 
 log = logging.getLogger("ledgerline.policy")
 
@@ -65,8 +66,8 @@ def _found(findings: list[Finding]) -> str:
 FAILED_MESSAGE = f"Blocked by Ledgerline: the policy check failed, {_DONT_RETRY}"
 
 
-def needs_approval_message(rules: tuple[str, ...], findings: list[Finding], tainted_by: str | None) -> str:
-    """'…needs a person's approval (rule `x`: secret found in `arguments.y`; this session read…)…'
+def approval_reason(rules: tuple[str, ...], findings: list[Finding], tainted_by: str | None) -> str:
+    """'rule `x`: secret found in `arguments.y`; this session read output from `z`…'
 
     ``tainted_by`` is the untrusted tool, ``""`` when the session is tainted by
     something unnamed (the what-if evaluator), or ``None`` when it isn't tainted.
@@ -81,9 +82,15 @@ def needs_approval_message(rules: tuple[str, ...], findings: list[Finding], tain
     why = f"rule{'s' if len(rules) > 1 else ''} {_quoted(rules)}"
     if causes:
         why += f": {'; '.join(causes)}"
+    return why
+
+
+def needs_approval_message(rules: tuple[str, ...], findings: list[Finding], tainted_by: str | None) -> str:
+    """What the agent is told when no approvals are configured (no ledger database)."""
+    why = approval_reason(rules, findings, tainted_by)
     return (
         f"Blocked by Ledgerline: this call needs a person's approval ({why}). "
-        f"Approvals aren't available in this version, {_DONT_RETRY}"
+        f"Approvals need a ledger database, and none is configured, {_DONT_RETRY}"
     )
 
 
@@ -122,8 +129,10 @@ class PolicyInterceptor(Interceptor):
         *,
         lock: Lockfile | None = None,
         user: str | None = None,
+        approvals: ApprovalGate | None = None,
     ) -> None:
         self.engine = engine
+        self.approvals = approvals  # Phase 6: needs_approval asks a person (ADR-015); None = refuse
         self.lock = lock  # the approved definitions (shared with the pin check, so --tofu pins count)
         self.user = user if user is not None else getpass.getuser()
         self.agent: str | None = None
@@ -142,7 +151,18 @@ class PolicyInterceptor(Interceptor):
         tool = request.params.get("name")
         if not isinstance(tool, str):
             return FORWARD  # nothing to judge; the pin check or the server refuses it
+        decision = await self._decide(request, tool)
+        if isinstance(decision, Forward) and self.approvals is not None and has_own_state(request):
+            # A retry after the approval link: Ledgerline's own state must never reach the server.
+            return Replace(
+                strip_own_state(request.body),
+                "removed Ledgerline's approval state from the retry",
+                CONTROL_APPROVAL,
+                decision.evidence,
+            )
+        return decision
 
+    async def _decide(self, request: Message, tool: str) -> Decision:
         try:
             findings = scan(request.params.get("arguments"))
         except Exception as e:  # a crash must never mean "allowed" (ADR-012)
@@ -168,6 +188,9 @@ class PolicyInterceptor(Interceptor):
         if decision.verdict == "allow":
             return Forward(evidence=evidence)
         if decision.verdict == "needs_approval":
+            if self.approvals is not None:
+                why = approval_reason(rules, findings, self.tainted_by)
+                return await self.approvals.check(request, tool, evidence, why)
             text = needs_approval_message(rules, findings, self.tainted_by)
             return Block(
                 tool_error_result(request, text),
